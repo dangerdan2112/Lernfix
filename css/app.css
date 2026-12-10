@@ -202,3 +202,20 @@ footer{color:var(--mut);font-size:14px;padding:28px 0 60px;border-top:1px solid 
 .splash .sp3{position:absolute;bottom:max(32px,env(safe-area-inset-bottom));margin:0;opacity:.75;font-size:15px;animation:blink 2s infinite}
 @keyframes blink{50%{opacity:.35}}
 @media(max-width:600px){.klgrid{grid-template-columns:repeat(4,minmax(0,1fr))}.klgrid button{font-size:14px}.sugg{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.sugg button{padding:8px 8px 8px 38px;font-size:13.5px;min-height:46px}.sugg button::before{left:9px;width:20px;height:20px}.sugg button small{display:none}}
+
+.sugg.chips{display:flex;flex-wrap:wrap;gap:6px}
+.sugg.chips button{min-height:36px;padding:6px 12px 6px 36px;border-radius:999px;font-size:13.5px;font-weight:600;flex:0 1 auto}
+.sugg.chips button::before{left:9px;width:18px;height:18px;border-radius:6px;font-size:12px}
+.klbox{border:1.5px solid var(--line);border-radius:18px;background:var(--pan);overflow:hidden}
+.klbox summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;cursor:pointer}
+.klbox summary::-webkit-details-marker{display:none}
+.klbox summary b{display:block;font:700 15.5px Outfit,sans-serif}
+.klbox summary small{display:block;color:var(--mut);font-size:13px;margin-top:1px}
+.klbox summary i{width:28px;height:28px;border-radius:50%;background:var(--bg);display:grid;place-items:center;flex:none;transition:transform .2s}
+.klbox summary i::before{content:"";width:8px;height:8px;border-right:2.5px solid var(--mut);border-bottom:2.5px solid var(--mut);transform:translateY(-2px) rotate(45deg)}
+.klbox[open] summary i{transform:rotate(180deg)}
+.klin{padding:0 14px 14px;display:grid;gap:12px}
+.klin .klgrid{margin-top:0}
+.klin .note{margin:0}
+@media(max-width:600px){.sugg.chips button{font-size:13px;padding:6px 10px 6px 32px;min-height:34px}.sugg.chips button::before{left:8px;width:17px;height:17px}}
+#kt{min-height:84px;height:84px}

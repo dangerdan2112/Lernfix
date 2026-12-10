@@ -86,9 +86,10 @@ let files=[];const picked=new Set();let klasse='';
 const KL=[...Array(13)].map((_,i)=>({k:String(i+1),t:String(i+1),lv:i<4?'grund':i<10?'sek1':'abi'})).concat([{k:'fhr',t:'FHR',lv:'fhr'},{k:'tech',t:'Techniker',lv:'tech'},{k:'meister',t:'Meister',lv:'meister'}]);
 const klLevel=()=>{const k=KL.find(x=>x.k===klasse);return k?k.lv:''};
 const klName=()=>{const k=KL.find(x=>x.k===klasse);return !k?'':/^\d+$/.test(k.k)?'Klasse '+k.k:LV[k.lv].name};
-function suggHtml(){const lv=klLevel();
- if(!lv)return SUGG.map((s,i)=>`<button type="button" data-k="g:${i}" aria-pressed="${picked.has('g:'+i)}">${esc(s)}</button>`).join('');
- return subjectsOf(LV[lv]).map(sb=>`<button type="button" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}">${esc(sb.name)}<small>${esc(sb.topics.map(t=>t.t).slice(0,4).join(', '))}${sb.topics.length>4?' …':''}</small></button>`).join('')}
+const genHtml=()=>SUGG.map((s,i)=>`<button type="button" data-k="g:${i}" aria-pressed="${picked.has('g:'+i)}">${esc(s)}</button>`).join('');
+function subjHtml(){const lv=klLevel();if(!lv)return '<p class="note">Tippe oben auf deine Klasse oder deinen Abschluss, dann erscheinen hier die Fächer zum Ankreuzen.</p>';
+ return `<span class="l">Fächer ${esc(klName())}, auch mehrere</span><div class="sugg" id="subj">${subjectsOf(LV[lv]).map(sb=>`<button type="button" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}">${esc(sb.name)}<small>${esc(sb.topics.map(t=>t.t).slice(0,4).join(', '))}${sb.topics.length>4?' …':''}</small></button>`).join('')}</div>`}
+const klSum=()=>{const n=[...picked].filter(k=>k.startsWith('s:')).length;return klasse?esc(klName())+(n?` · ${n} ${n===1?'Fach':'Fächer'} angekreuzt`:''):'Noch nichts gewählt'};
 const SUGG=['Klasse 3: Einmaleins und schriftliches Rechnen','Mathe Klasse 8: lineare Funktionen und Gleichungen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','FHR Wirtschaft: Personalwirtschaft und Arbeitsrecht','Techniker: Statik mit Auflagerkräften und Fachwerken','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Meister: Arbeitsschutz und Instandhaltung'];
 function ring(pct,big,small,c){const r=28,C=2*Math.PI*r;return `<span class="ring" style="--c:${c}"><svg viewBox="0 0 66 66"><circle class="bg" cx="33" cy="33" r="${r}"/><circle class="fg" cx="33" cy="33" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg><b>${big}<small>${small}</small></b></span>`}
 function examStats(e){const items=e.plan||[];const done=items.filter(i=>i.done).length;return {done,total:items.length,pct:items.length?done/items.length:0,left:diff(today(),e.date)}}
@@ -99,13 +100,15 @@ function vHome(){
  const lv=LF.levels.map(l=>{const ts=topicsOf(l);const m=ts.filter(t=>mastered(t.id)).length;return `<a class="tile" href="#stufe-${l.id}" style="--c:${l.color}"><span class="mono">${esc(l.mono)}</span><h3>${esc(l.name)}</h3><p>${esc(l.sub)}</p><span class="meta"><span class="bar"><i style="width:${ts.length?m/ts.length*100:0}%"></i></span>${m}/${ts.length}</span></a>`}).join('');
  const recent=st.last.map(id=>TOP[id]).filter(Boolean).slice(0,10);
  view.innerHTML=`
- <div class="hello"><div><h1>Was steht an${esc(name)}?</h1><p>Wähle Klasse, kreuze an oder tippe ein, was drankommt. Lernfix macht dir den Plan bis zum Prüfungstag.</p></div></div>
+ <div class="hello"><div><h1>Was steht an${esc(name)}?</h1><p>Tippe ein oder kreuze an, was drankommt. Lernfix macht dir den Plan bis zum Prüfungstag.</p></div></div>
  <div class="first">
   <form class="ask" id="askf"><div class="in">
-   <div><span class="l">Klasse oder Abschluss</span><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div></div>
-   <div><span class="l" id="sugl">Vorschläge zum Ankreuzen, auch mehrere</span><div class="sugg" id="sugg">${suggHtml()}</div></div>
-   <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Oder tippe bzw. sprich selbst ein, was drankommt, z. B. Biegung und Torsion von Wellen"></textarea>
+   <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich ein, was drankommt, z. B. Biegung und Torsion von Wellen"></textarea>
     <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
+   <div><span class="l">Vorschläge zum Ankreuzen, auch mehrere</span><div class="sugg chips" id="sugg">${genHtml()}</div></div>
+   <details class="klbox" id="klbox"${klasse?' open':''}><summary><span><b>Klasse oder Abschluss</b><small id="klsum">${klSum()}</small></span><i aria-hidden="true"></i></summary>
+    <div class="klin"><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div>
+    <div id="subjw">${subjHtml()}</div></div></details>
    <div class="row">
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
    </div>
@@ -133,9 +136,10 @@ function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
  try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
  kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
- $('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k))});
+ const tog=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k));$('#klsum').innerHTML=klSum()};
+ $('#sugg').addEventListener('click',tog);$('#subjw').addEventListener('click',tog);
  $('#klg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;klasse=klasse===b.dataset.kl?'':b.dataset.kl;for(const x of $('#klg').children)x.setAttribute('aria-pressed',x.dataset.kl===klasse);
-  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#sugg').innerHTML=suggHtml()});
+  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml();$('#klsum').innerHTML=klSum()});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
  $('#uplab').hidden=!rt.sample;
