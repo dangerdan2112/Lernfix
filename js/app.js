@@ -82,7 +82,13 @@ window.addEventListener('hashchange',route);
 
 /* ---------- Start ---------- */
 const MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-let files=[];const picked=new Set();
+let files=[];const picked=new Set();let klasse='';
+const KL=[...Array(13)].map((_,i)=>({k:String(i+1),t:String(i+1),lv:i<4?'grund':i<10?'sek1':'abi'})).concat([{k:'fhr',t:'FHR',lv:'fhr'},{k:'tech',t:'Techniker',lv:'tech'},{k:'meister',t:'Meister',lv:'meister'}]);
+const klLevel=()=>{const k=KL.find(x=>x.k===klasse);return k?k.lv:''};
+const klName=()=>{const k=KL.find(x=>x.k===klasse);return !k?'':/^\d+$/.test(k.k)?'Klasse '+k.k:LV[k.lv].name};
+function suggHtml(){const lv=klLevel();
+ if(!lv)return SUGG.map((s,i)=>`<button type="button" data-k="g:${i}" aria-pressed="${picked.has('g:'+i)}">${esc(s)}</button>`).join('');
+ return subjectsOf(LV[lv]).map(sb=>`<button type="button" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}">${esc(sb.name)}<small>${esc(sb.topics.map(t=>t.t).slice(0,4).join(', '))}${sb.topics.length>4?' …':''}</small></button>`).join('')}
 const SUGG=['Klasse 3: Einmaleins und schriftliches Rechnen','Mathe Klasse 8: lineare Funktionen und Gleichungen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','FHR Wirtschaft: Personalwirtschaft und Arbeitsrecht','Techniker: Statik mit Auflagerkräften und Fachwerken','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Meister: Arbeitsschutz und Instandhaltung'];
 function ring(pct,big,small,c){const r=28,C=2*Math.PI*r;return `<span class="ring" style="--c:${c}"><svg viewBox="0 0 66 66"><circle class="bg" cx="33" cy="33" r="${r}"/><circle class="fg" cx="33" cy="33" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg><b>${big}<small>${small}</small></b></span>`}
 function examStats(e){const items=e.plan||[];const done=items.filter(i=>i.done).length;return {done,total:items.length,pct:items.length?done/items.length:0,left:diff(today(),e.date)}}
@@ -93,22 +99,19 @@ function vHome(){
  const lv=LF.levels.map(l=>{const ts=topicsOf(l);const m=ts.filter(t=>mastered(t.id)).length;return `<a class="tile" href="#stufe-${l.id}" style="--c:${l.color}"><span class="mono">${esc(l.mono)}</span><h3>${esc(l.name)}</h3><p>${esc(l.sub)}</p><span class="meta"><span class="bar"><i style="width:${ts.length?m/ts.length*100:0}%"></i></span>${m}/${ts.length}</span></a>`}).join('');
  const recent=st.last.map(id=>TOP[id]).filter(Boolean).slice(0,10);
  view.innerHTML=`
- <div class="hello"><div><h1>Hallo${esc(name)}!</h1><p>Sag Lernfix, was in deiner Klausur drankommt. Du bekommst einen Plan bis zum Prüfungstag.</p></div></div>
- ${rt.standalone?'<div class="banner">Lokale Version ohne KI und ohne Zugangsschutz. Lernplan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.</div>':''}
+ <div class="hello"><div><h1>Was steht an${esc(name)}?</h1><p>Wähle Klasse, kreuze an oder tippe ein, was drankommt. Lernfix macht dir den Plan bis zum Prüfungstag.</p></div></div>
  <div class="first">
   <form class="ask" id="askf"><div class="in">
-   <h2>Was brauchst du für deine Klausur?</h2>
-   <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich, zum Beispiel: Technische Mechanik, Biegung und Torsion von Wellen, Auflagerkräfte am Träger"></textarea>
+   <div><span class="l">Klasse oder Abschluss</span><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div></div>
+   <div><span class="l" id="sugl">Vorschläge zum Ankreuzen, auch mehrere</span><div class="sugg" id="sugg">${suggHtml()}</div></div>
+   <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Oder tippe bzw. sprich selbst ein, was drankommt, z. B. Biegung und Torsion von Wellen"></textarea>
     <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
-   <p class="note" style="margin:0">Oder tippe Vorschläge an, auch mehrere:</p>
-   <div class="sugg" id="sugg">${SUGG.map((s,i)=>`<button type="button" data-i="${i}" aria-pressed="false">${esc(s)}</button>`).join('')}</div>
    <div class="row">
-    <div><label class="l" for="klv">Stufe</label><select id="klv"><option value="">Automatisch erkennen</option>${LF.levels.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></div>
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
    </div>
    <div class="files" id="files"></div>
    <div class="acts">
-    <button class="btn" id="go" type="submit">Plan erstellen</button>
+    <button class="btn" id="go" type="submit">OK, Plan erstellen</button>
     <label class="upl" id="uplab"><input id="up" type="file" multiple accept=".pdf,.txt,.md,image/png,image/jpeg,image/webp">Unterlagen kurz dazugeben</label>
    </div>
    <p class="note" id="asknote"></p>
@@ -130,7 +133,9 @@ function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
  try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
  kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
- picked.clear();$('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;picked.has(i)?picked.delete(i):picked.add(i);b.setAttribute('aria-pressed',picked.has(i))});
+ $('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k))});
+ $('#klg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;klasse=klasse===b.dataset.kl?'':b.dataset.kl;for(const x of $('#klg').children)x.setAttribute('aria-pressed',x.dataset.kl===klasse);
+  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#sugg').innerHTML=suggHtml()});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
  $('#uplab').hidden=!rt.sample;
@@ -173,13 +178,18 @@ async function readFiles(say){let text='';const images=[];const lim=rt.sample&&r
 
 /* ---------- Klausur anlegen ---------- */
 async function createExam(){
- const kt=$('#kt'),date=$('#kd').value,out=$('#askout'),go=$('#go');const text=[kt.value.trim(),...[...picked].sort().map(i=>SUGG[i])].filter(Boolean).join('. ');
- if(text.length<4){toast('Schreib kurz, was drankommt, oder tippe einen Vorschlag an.');kt.focus();return}
+ const kt=$('#kt'),date=$('#kd').value,out=$('#askout'),go=$('#go');
+ const subs=[...picked].filter(k=>k.startsWith('s:')).map(k=>SUBJ[k.slice(2)]).filter(Boolean);
+ const text=[klName(),kt.value.trim(),...[...picked].filter(k=>k.startsWith('g:')).map(k=>SUGG[+k.slice(2)]),...subs.map(sb=>sb.name)].filter(Boolean).join('. ');
+ if(!kt.value.trim()&&!picked.size){toast('Kreuze etwas an oder tippe ein, was drankommt.');return}
  if(!date||diff(today(),date)<1){toast('Wähle ein Datum ab morgen.');$('#kd').focus();return}
- const level=$('#klv').value||guessLevel(text)||'';
- let found=match(text,level);if(!found.length&&level)found=match(text,'');
+ const level=klLevel()||guessLevel(text)||'';
+ let found=kt.value.trim()||picked.size&&![...picked].some(k=>k.startsWith('s:'))?match(text,level):[];if(!found.length&&level&&kt.value.trim())found=match(text,'');
+ const seen=new Set(found.map(t=>t.id));for(const sb of subs)for(const t of sb.topics)if(!seen.has(t.id)){seen.add(t.id);found.push(TOP[t.id])}found=found.slice(0,12);
  const lvl=level||(found[0]&&found[0].level)||'sek1';
- const e={id:uid(),title:'',text,date,level:lvl,created:today(),topics:[],ueb:[],kl:[],plan:[],res:{},ai:false};
+ const parts=[...subs.map(sb=>sb.name.replace(/^Technische Mechanik: /,'TM ')),...[...picked].filter(k=>k.startsWith('g:')).map(k=>SUGG[+k.slice(2)].replace(/^[^:]*:\s*/,'')),kt.value.trim()].filter(Boolean);
+ let nice=(klName()?klName()+': ':'')+parts.join(', ');if(nice.length>70)nice=nice.slice(0,67)+' …';
+ const e={id:uid(),title:nice,text,date,level:lvl,klasse,created:today(),topics:[],ueb:[],kl:[],plan:[],res:{},ai:false};
  go.disabled=true;
  if(rt.sample){out.innerHTML=spinner('Lernfix plant deine Klausur …');const say=m=>{out.innerHTML=spinner(m)};
   try{const mat=files.length?await readFiles(say):{text:'',images:[]};say('Lernfix schreibt Themen, Übungen und Probeklausuren …');
@@ -217,8 +227,8 @@ Regeln: 4 bis 9 Themen in sinnvoller Lernreihenfolge, gewicht 1 bis 3 nach Wicht
 function taskFrom(t){if(t.g&&LF.gen[t.g]){const r=LF.gen[t.g]();return {thema:t.t,q:r.q,a:r.a+'\n\nRechenweg:\n'+r.s,v:r.v}}
  const q=t.q.length?t.q[Math.floor(Math.random()*t.q.length)]:null;return q?{thema:t.t,q:q[0],a:q[1]}:{thema:t.t,q:'Erkläre in eigenen Worten: '+t.t,a:t.k.join('\n')}}
 function offlineExam(e,found){
- let ts=found.slice(0,8);if(!ts.length)ts=topicsOf(LV[e.level]).slice(0,5);
- e.title=e.text.length>60?e.text.slice(0,57)+' …':e.text;
+ let ts=found.slice(0,12);if(!ts.length)ts=topicsOf(LV[e.level]).slice(0,5);
+ if(!e.title)e.title=e.text.length>60?e.text.slice(0,57)+' …':e.text;
  e.topics=ts.map(t=>({name:t.t,inhalt:t.d+' '+t.k[0],w:2,ref:t.id}));
  e.ueb=[];for(let r=0;e.ueb.length<Math.min(14,ts.length*3);r++)for(const t of ts){if(e.ueb.length>=14)break;e.ueb.push(taskFrom(t))}
  e.kl=[1,2].map(n=>{const tasks=shuffle(ts).flatMap(t=>[taskFrom(t),...(ts.length<4?[taskFrom(t)]:[])]).slice(0,7);const pt=Math.floor(100/tasks.length);
@@ -467,9 +477,15 @@ const ghBlock=u=>ghNew('zugaenge/gesperrt/'+u+'.json',{gesperrt:today()},'Zugang
 const ghDel=u=>`https://github.com/${CONFIG.repo}/delete/${CONFIG.branch}/zugaenge/gesperrt/${encodeURIComponent(u)}.json`;
 /* ---------- Start der App ---------- */
 const gmsg=t=>{$('#gmsg').textContent=t};
+function splash(){let seen=false;try{seen=sessionStorage.getItem('lernfix.splash')}catch(e){}if(seen)return;
+ const n=rt.account&&rt.account.name?rt.account.name.split(' ')[0]:'';const ex=Object.values(st.exams).filter(e=>diff(today(),e.date)>=0).sort((a,b)=>a.date.localeCompare(b.date))[0];
+ const d=document.createElement('div');d.className='splash';d.setAttribute('role','button');d.tabIndex=0;
+ d.innerHTML=`<span class="mark big" aria-hidden="true"><i></i><i></i><i></i></span><h1>Hallo${n?' '+esc(n):''}!</h1><p class="sp1">Was kann ich für dich tun?</p>${ex?`<p class="sp2">Noch ${diff(today(),ex.date)} ${diff(today(),ex.date)===1?'Tag':'Tage'} bis ${esc(ex.title)}</p>`:''}<p class="sp3">Tippe irgendwo, um loszulegen</p>`;
+ const go=()=>{try{sessionStorage.setItem('lernfix.splash','1')}catch(e){}d.classList.add('out');setTimeout(()=>d.remove(),350);if(location.hash!=='#start')location.hash='start'};
+ d.onclick=go;d.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')go()};document.body.append(d);d.focus()}
 async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
  if(rt.user&&rt.user.id){try{rt.uid=await rt.user.id()}catch(e){}}
- loadLocal();renderStreak();route();
+ loadLocal();renderStreak();route();splash();
  if(rt.db&&rt.uid){await loadRemote();renderStreak();if(!document.querySelector('#kt:focus,textarea:focus,input:focus'))route()}
  $('#adminlink').hidden=!rt.owner;$('#logout').hidden=!rt.account;
  $('#logout').onclick=()=>{setSession(null);location.reload()}}
