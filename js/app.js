@@ -1,0 +1,422 @@
+/* Lernfix – App-Logik: Start, Stufen, Themen, Klausur-Planer, Probeklausuren, Verwaltung, Zugang */
+{
+const LF = window.LF;
+const CONFIG = {url:'https://claude.ai/artifact/1bLTVDGkBkxsEnkdmP5yP5', iterations:150000};
+const $ = s=>document.querySelector(s);
+const esc = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const view = $('#view');
+const LV = Object.fromEntries(LF.levels.map(l=>[l.id,l]));
+const SUBJ = Object.fromEntries(LF.subjects.map(s=>[s.id,s]));
+const TOP = {};
+for(const s of LF.subjects)for(const t of s.topics)TOP[t.id]={...t,subj:s.id,level:s.level};
+const subjectsOf = l=>LF.subjects.filter(s=>s.level===l.id).concat((l.extra||[]).map(id=>SUBJ[id]).filter(Boolean));
+const topicsOf = l=>subjectsOf(l).flatMap(s=>s.topics.map(t=>TOP[t.id]));
+const colorOf = id=>(LV[id]||{}).color||'#2f6bff';
+
+/* ---------- Laufzeit und Speicher ---------- */
+const rt = {claude:!!(window.claude&&window.claude.use),user:null,db:null,sample:null,dict:null,uid:null,owner:false,account:null,standalone:false};
+let st = {p:{},exams:{},last:[],days:[]};
+const LKEY = ()=>'lernfix.v1.'+(rt.uid||rt.account?.u||'lokal');
+const loadLocal = ()=>{try{const s=JSON.parse(localStorage.getItem(LKEY())||'null');if(s)st={...st,...s}}catch(e){}};
+const saveLocal = ()=>{try{localStorage.setItem(LKEY(),JSON.stringify(st))}catch(e){}};
+let dirtyState=false;const dirtyExams=new Set();let syncT=null,syncing=false;
+function save(examId){saveLocal();dirtyState=true;if(examId)dirtyExams.add(examId);clearTimeout(syncT);syncT=setTimeout(sync,1500)}
+async function sync(){if(!rt.db||!rt.uid||syncing)return;syncing=true;const col=rt.db.collection('data/users/'+rt.uid);
+ try{if(dirtyState){dirtyState=false;await col.doc('state').set({p:st.p,last:st.last,days:st.days.slice(-400)})}
+  for(const id of [...dirtyExams]){dirtyExams.delete(id);if(st.exams[id])await col.doc('exam_'+id).set(st.exams[id]);else await col.doc('exam_'+id).delete()}}
+ catch(e){console.warn('Sync',e)}syncing=false;if(dirtyState||dirtyExams.size){clearTimeout(syncT);syncT=setTimeout(sync,3000)}}
+async function loadRemote(){if(!rt.db||!rt.uid)return;try{const snap=await rt.db.collection('data/users/'+rt.uid).get();if(snap.metadata&&snap.metadata.fromCache&&!snap.docs.length)return;
+ for(const d of snap.docs){const v=d.data();if(d.id==='state'){st.p={...v.p,...st.p};st.last=v.last||st.last;st.days=[...new Set([...(v.days||[]),...st.days])].sort()}
+  else if(d.id.startsWith('exam_')){const id=d.id.slice(5);if(!st.exams[id])st.exams[id]=JSON.parse(JSON.stringify(v))}}saveLocal()}catch(e){console.warn('Laden',e)}}
+
+/* ---------- Datum ---------- */
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const pd=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const today=()=>ymd(new Date());
+const addD=(s,n)=>{const d=pd(s);d.setDate(d.getDate()+n);return ymd(d)};
+const diff=(a,b)=>Math.round((pd(b)-pd(a))/864e5);
+const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
+const fdate=s=>{const d=pd(s);return `${WD[d.getDay()]}, ${d.getDate()}.${d.getMonth()+1}.`};
+const fdateL=s=>{const d=pd(s);return d.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long',year:'numeric'})};
+function learned(){const t=today();if(!st.days.includes(t)){st.days.push(t);save()}renderStreak()}
+function streak(){let n=0,d=today();if(!st.days.includes(d))d=addD(d,-1);while(st.days.includes(d)){n++;d=addD(d,-1)}return n}
+function renderStreak(){const n=streak();$('#streak').textContent=n===1?'1 Tag':n+' Tage'}
+
+/* ---------- kleine Helfer ---------- */
+let toastT;function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3200)}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+function renderAI(el,text){el.textContent='';for(const raw of String(text).split('\n')){const line=raw.replace(/\*\*/g,'');
+ if(/^#{1,4}\s/.test(line)){const h=document.createElement('h4');h.textContent=line.replace(/^#+\s/,'');el.append(h)}
+ else{const p=document.createElement('div');p.textContent=line||' ';el.append(p)}}}
+const spinner=t=>`<div class="load"><span class="spin"></span><span>${esc(t)}</span></div>`;
+async function copy(text,btn){try{await navigator.clipboard.writeText(text);toast('Kopiert')}catch(e){toast('Kopieren ging nicht. Bitte markieren und kopieren.')}}
+const prog=t=>st.p[t]||{r:0,w:0};
+const mastered=t=>{const p=prog(t);return p.r>=3&&p.r>p.w};
+
+/* ---------- Themen finden ---------- */
+const norm=s=>String(s).toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9 ]/g,' ');
+const STOP=new Set('und oder der die das ein eine einer fuer mit von bis zum zur im in auf aus bei ich brauche klausur pruefung arbeit test thema themen alles was wie mein meine ueber the and klasse'.split(' '));
+const words=s=>norm(s).split(/\s+/).filter(w=>w.length>2&&!STOP.has(w));
+const IDX=Object.values(TOP).map(t=>({t,title:norm(t.t),body:norm(t.d+' '+t.k.join(' ')),subj:norm(SUBJ[t.subj].name),lvl:norm(LV[t.level].name+' '+LV[t.level].sub)}));
+const ORDER=Object.fromEntries(Object.keys(TOP).map((id,i)=>[id,i]));
+const LVW=new Set(LF.levels.flatMap(l=>words(l.name+' '+l.sub+' '+l.mono)).concat(['techniker','meister','abitur','abi','fhr','klasse','oberstufe','mittelstufe','grundschule','industriemeister','handwerksmeister']));
+function match(text,level){const ws=words(text);if(!ws.length)return [];
+ const allowed=level?new Set(topicsOf(LV[level]).map(t=>t.id)):null;
+ const r=IDX.filter(x=>!allowed||allowed.has(x.t.id)).map(x=>{let s=0;for(const w of ws){const st5=w.slice(0,Math.max(4,w.length-2));
+  if(LVW.has(w)){if(x.lvl.includes(st5))s+=1.5;continue}if(x.title.includes(st5))s+=4;if(x.subj.includes(st5))s+=2;if(x.body.includes(st5))s+=1;if(x.lvl.includes(st5))s+=1.5}return {t:x.t,s}})
+  .filter(x=>x.s>=3).sort((a,b)=>b.s-a.s);const top=r.length?r[0].s:0;return r.filter(x=>x.s>=top*.4).slice(0,8).sort((a,b)=>ORDER[a.t.id]-ORDER[b.t.id]).map(x=>x.t)}
+function guessLevel(text){const n=norm(text);if(/meister|aevo|ausbilder/.test(n))return 'meister';if(/techniker|mechanik|festigkeit|statik/.test(n))return 'tech';
+ if(/fhr|fachhochschulreife|wirtschaft|bwl|beschaffung|personal|buchfuehrung/.test(n))return 'fhr';if(/abi|oberstufe|leistungskurs|grundkurs|\bq[12]\b/.test(n))return 'abi';
+ const m=n.match(/klasse (\d+)|(\d+)\s*klasse/);if(m){const k=+(m[1]||m[2]);return k<=4?'grund':k<=10?'sek1':'abi'}return ''}
+
+/* ---------- Router ---------- */
+function route(){const h=decodeURIComponent(location.hash.slice(1))||'start';window.scrollTo(0,0);$('#hits').hidden=true;
+ if(h.startsWith('stufe-')&&LV[h.slice(6)])return vLevel(LV[h.slice(6)]);
+ if(h.startsWith('thema-')&&TOP[h.slice(6)])return vTopic(TOP[h.slice(6)]);
+ if(h.startsWith('klausur-')&&st.exams[h.slice(8)])return vExam(st.exams[h.slice(8)]);
+ if(h==='verwaltung'&&rt.owner)return vAdmin();
+ return vHome()}
+window.addEventListener('hashchange',route);
+
+/* ---------- Start ---------- */
+const MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+let files=[];
+function ring(pct,big,small,c){const r=28,C=2*Math.PI*r;return `<span class="ring" style="--c:${c}"><svg viewBox="0 0 66 66"><circle class="bg" cx="33" cy="33" r="${r}"/><circle class="fg" cx="33" cy="33" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg><b>${big}<small>${small}</small></b></span>`}
+function examStats(e){const items=e.plan||[];const done=items.filter(i=>i.done).length;return {done,total:items.length,pct:items.length?done/items.length:0,left:diff(today(),e.date)}}
+function vHome(){
+ const name=rt.account?.name?', '+rt.account.name.split(' ')[0]:'';
+ const exams=Object.values(st.exams).filter(e=>diff(today(),e.date)>=0).sort((a,b)=>a.date.localeCompare(b.date));
+ const old=Object.values(st.exams).filter(e=>diff(today(),e.date)<0);
+ const lv=LF.levels.map(l=>{const ts=topicsOf(l);const m=ts.filter(t=>mastered(t.id)).length;return `<a class="tile" href="#stufe-${l.id}" style="--c:${l.color}"><span class="mono">${esc(l.mono)}</span><h3>${esc(l.name)}</h3><p>${esc(l.sub)}</p><span class="meta"><span class="bar"><i style="width:${ts.length?m/ts.length*100:0}%"></i></span>${m}/${ts.length}</span></a>`}).join('');
+ const recent=st.last.map(id=>TOP[id]).filter(Boolean).slice(0,10);
+ view.innerHTML=`
+ <div class="hello"><div><h1>Hallo${esc(name)}!</h1><p>Sag Lernfix, was in deiner Klausur drankommt. Du bekommst einen Plan bis zum Prüfungstag.</p></div></div>
+ ${rt.standalone?'<div class="banner">Lokale Version ohne KI und ohne Zugangsschutz. Lernplan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.</div>':''}
+ <div class="first">
+  <form class="ask" id="askf"><div class="in">
+   <h2>Was brauchst du für deine Klausur?</h2>
+   <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich, zum Beispiel: Technische Mechanik, Biegung und Torsion von Wellen, Auflagerkräfte am Träger"></textarea>
+    <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
+   <div class="sugg" id="sugg">${['Mathe Klasse 8: lineare Funktionen und Gleichungen','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale'].map(s=>`<button type="button">${esc(s)}</button>`).join('')}</div>
+   <div class="row">
+    <div><label class="l" for="klv">Stufe</label><select id="klv"><option value="">Automatisch erkennen</option>${LF.levels.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></div>
+    <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
+   </div>
+   <div class="files" id="files"></div>
+   <div class="acts">
+    <button class="btn" id="go" type="submit">Plan erstellen</button>
+    <label class="upl" id="uplab"><input id="up" type="file" multiple accept=".pdf,.txt,.md,image/png,image/jpeg,image/webp">Unterlagen kurz dazugeben</label>
+   </div>
+   <p class="note" id="asknote"></p>
+   <div id="askout"></div>
+  </div></form>
+  <aside class="exams"><h2>Deine Klausuren</h2>
+   ${exams.length?exams.map(e=>{const s=examStats(e);const c=colorOf(e.level);return `<a class="ex" href="#klausur-${e.id}" style="--c:${c}">${ring(s.pct,s.left,s.left===1?'Tag':'Tage',c)}<span><h3>${esc(e.title)}</h3><p>${fdate(e.date)} · ${s.done} von ${s.total} Schritten erledigt</p></span></a>`}).join(''):'<div class="empty">Noch keine Klausur geplant.</div><ol class="steps"><li>Tippe oder sprich, was in der Klausur drankommt.</li><li>Wähle das Datum der Klausur.</li><li>Lernfix verteilt Lernen, Üben und zwei Probeklausuren auf die Tage bis dahin.</li><li>Hake jeden Tag ab, was du geschafft hast.</li></ol>'}
+   ${old.length?`<details><summary class="note">Vergangene Klausuren (${old.length})</summary>${old.map(e=>`<a class="ex" href="#klausur-${e.id}" style="--c:${colorOf(e.level)}"><span><h3>${esc(e.title)}</h3><p>${fdate(e.date)}</p></span></a>`).join('')}</details>`:''}
+  </aside>
+ </div>
+ <section class="blk"><div class="sh"><div><h2>Alle Stufen</h2><p>Von Klasse 1 bis zum Meister, jedes Thema mit Kernwissen, Quiz und Trainer.</p></div></div><div class="tiles">${lv}</div></section>
+ ${recent.length?`<section class="blk"><div class="sh"><h2>Zuletzt gelernt</h2></div><div class="recent">${recent.map(t=>`<a href="#thema-${t.id}" style="--c:${colorOf(t.level)}"><b>${esc(t.t)}</b><small>${esc(LV[t.level].name)} · ${esc(SUBJ[t.subj].name)}</small></a>`).join('')}</div></section>`:''}
+ ${foot()}`;
+ bindAsk();
+}
+const foot=()=>`<footer>Lernfix · Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den üblichen Themen der Lehr- und Rahmenpläne der Länder orientiert. Hochgeladene Unterlagen werden nur für den einen Plan gelesen und nicht gespeichert.</footer>`;
+
+function bindAsk(){
+ const kt=$('#kt'),note=$('#asknote');
+ try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
+ kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
+ $('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(b){kt.value=b.textContent;kt.focus()}});
+ setupMic($('#mic'),kt);
+ note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
+ $('#uplab').hidden=!rt.sample;
+ $('#up').addEventListener('change',async e=>{for(const f of e.target.files){if(f.size>15e6){toast(f.name+' ist zu groß (max. 15 MB)');continue}files.push(f)}e.target.value='';drawFiles()});
+ drawFiles();
+ $('#askf').addEventListener('submit',e=>{e.preventDefault();createExam()});
+}
+function drawFiles(){const el=$('#files');if(!el)return;el.innerHTML=files.length?files.map((f,i)=>`<span class="f"><span>${esc(f.name)}</span><button type="button" data-i="${i}" aria-label="Entfernen">×</button></span>`).join('')+'<span class="note">Nur für diesen Plan, wird nicht gespeichert.</span>':'';
+ el.onclick=e=>{const b=e.target.closest('button[data-i]');if(b){files.splice(+b.dataset.i,1);drawFiles()}}}
+
+/* ---------- Sprache ---------- */
+function setupMic(btn,target){if(!btn)return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!rt.dict&&!SR){btn.hidden=true;return}btn.hidden=false;let on=false,rec=null,base='';
+ const set=v=>{on=v;btn.classList.toggle('on',v);btn.setAttribute('aria-label',v?'Aufnahme stoppen':'Einsprechen')};
+ btn.onclick=()=>{
+  if(rt.dict){const d=rt.dict;if(on){d.stop().catch(()=>{});return}
+   base=target.value?target.value.replace(/\s*$/,' '):'';
+   d.onPartial(({text})=>{target.value=base+text});d.onFinal(({text})=>{base+=text+' ';target.value=base;target.dispatchEvent(new Event('input'))});
+   d.onState(({state})=>set(state==='listening'));
+   d.start().catch(err=>{set(false);if(err&&err.code==='not_granted')btn.hidden=true;toast('Mikrofon ist nicht freigegeben. Du kannst tippen.')});set(true);return}
+  if(on){rec&&rec.stop();return}
+  rec=new SR();rec.lang='de-DE';rec.interimResults=true;rec.continuous=true;base=target.value?target.value.replace(/\s*$/,' '):'';
+  rec.onresult=ev=>{let fin='',tmp='';for(const r of ev.results){if(r.isFinal)fin+=r[0].transcript+' ';else tmp+=r[0].transcript}target.value=base+fin+tmp};
+  rec.onend=()=>{set(false);target.dispatchEvent(new Event('input'))};rec.onerror=()=>{set(false);toast('Spracheingabe nicht möglich. Du kannst tippen.')};
+  try{rec.start();set(true)}catch(e){set(false)}}}
+
+/* ---------- Unterlagen lesen (nur im Speicher) ---------- */
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)})}
+async function pdfjs(){if(window.pdfjsLib)return window.pdfjsLib;const b='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+ await loadScript(b+'pdf.min.js');await loadScript(b+'pdf.worker.min.js');window.pdfjsLib.GlobalWorkerOptions.workerSrc=b+'pdf.worker.min.js';return window.pdfjsLib}
+async function readFiles(say){let text='';const images=[];const lim=rt.sample&&rt.sample.limits?await rt.sample.limits().catch(()=>({})):{};
+ for(const f of files){say('Lese '+f.name+' …');
+  try{if(/^image\//.test(f.type)){if(lim.images!==false&&images.length<6)images.push(f);continue}
+   if(/pdf$/i.test(f.type)||/\.pdf$/i.test(f.name)){const lib=await pdfjs();const doc=await lib.getDocument({data:await f.arrayBuffer()}).promise;let t='';
+    for(let i=1;i<=Math.min(doc.numPages,40);i++){const pg=await doc.getPage(i);const c=await pg.getTextContent();t+=c.items.map(x=>x.str).join(' ')+'\n'}
+    if(t.replace(/\s/g,'').length<200&&lim.images!==false){for(let i=1;i<=Math.min(doc.numPages,4)&&images.length<6;i++){const pg=await doc.getPage(i);const vp=pg.getViewport({scale:1.6});const cv=document.createElement('canvas');cv.width=vp.width;cv.height=vp.height;await pg.render({canvasContext:cv.getContext('2d'),viewport:vp}).promise;images.push(await new Promise(r=>cv.toBlob(r,'image/jpeg',.85)))}}
+    text+=`\n--- ${f.name} ---\n`+t;continue}
+   text+=`\n--- ${f.name} ---\n`+(await f.text())}catch(e){console.warn(e);toast(f.name+' konnte nicht gelesen werden')}}
+ return {text:text.slice(0,40000),images}}
+
+/* ---------- Klausur anlegen ---------- */
+async function createExam(){
+ const kt=$('#kt'),text=kt.value.trim(),date=$('#kd').value,out=$('#askout'),go=$('#go');
+ if(text.length<4){toast('Schreib kurz, was in der Klausur drankommt.');kt.focus();return}
+ if(!date||diff(today(),date)<1){toast('Wähle ein Datum ab morgen.');$('#kd').focus();return}
+ const level=$('#klv').value||guessLevel(text)||'';
+ let found=match(text,level);if(!found.length&&level)found=match(text,'');
+ const lvl=level||(found[0]&&found[0].level)||'sek1';
+ const e={id:uid(),title:'',text,date,level:lvl,created:today(),topics:[],ueb:[],kl:[],plan:[],res:{},ai:false};
+ go.disabled=true;
+ if(rt.sample){out.innerHTML=spinner('Lernfix plant deine Klausur …');const say=m=>{out.innerHTML=spinner(m)};
+  try{const mat=files.length?await readFiles(say):{text:'',images:[]};say('Lernfix schreibt Themen, Übungen und Probeklausuren …');
+   const r=await aiExam(e,found,mat);if(r){Object.assign(e,r);e.ai=true}}
+  catch(err){console.warn(err);toast(err&&err.code==='rate_limited'?'Die KI ist gerade ausgelastet. Plan kommt aus dem Lernfix-Stoff.':'KI nicht erreichbar. Plan kommt aus dem Lernfix-Stoff.')}}
+ files=[];
+ if(!e.ai)offlineExam(e,found);
+ e.plan=buildPlan(e);
+ st.exams[e.id]=e;save(e.id);learned();
+ try{sessionStorage.removeItem('lernfix.draft')}catch(x){}
+ location.hash='klausur-'+e.id}
+
+async function aiExam(e,found,mat){
+ const n=diff(today(),e.date);const L=LV[e.level];
+ const prompt=`Du bist eine erfahrene Lehrkraft und Prüferin in Deutschland. Erstelle Lernmaterial für eine Klausur.
+Stufe: ${L.name} (${L.sub})
+Was der Lernende über die Klausur sagt: """${e.text}"""
+Klausurdatum: ${e.date}, heute ist ${today()}, also noch ${n} Tage.
+Passende Themen aus der Lernfix-Bibliothek: ${found.slice(0,10).map(t=>t.t).join('; ')||'keine gefunden'}
+${mat.text?`Der Lernende hat für diesen einen Plan eigene Unterlagen beigefügt. Nutze sie nur, um Themen und Schwerpunkte zu erkennen und Aufgaben passend zu machen; schreibe keine Texte daraus ab:\n<<<\n${mat.text}\n>>>`:''}${mat.images.length?'\nDazu kommen Bilder der Unterlagen.':''}
+
+Antworte nur mit JSON in genau diesem Format:
+{"titel":"kurzer Titel der Klausur, z. B. Mechanik: Biegung und Torsion","themen":[{"name":"Thema","inhalt":"2 bis 3 Sätze: was man können muss","gewicht":2}],"uebungen":[{"thema":"Name aus themen","aufgabe":"Aufgabentext","loesung":"vollständiger Lösungsweg mit Ergebnis"}],"klausuren":[{"titel":"Probeklausur 1","minuten":90,"aufgaben":[{"text":"Aufgabentext","punkte":15,"loesung":"Lösungsweg und Ergebnis"}]}]}
+
+Regeln: 4 bis 9 Themen in sinnvoller Lernreihenfolge, gewicht 1 bis 3 nach Wichtigkeit. 10 bis 14 Übungen vom Leichten zum Schweren, mit Zahlenwerten und Einheiten, wo es passt. Genau 2 Probeklausuren im Stil und Niveau einer echten Klausur dieser Stufe, je 5 bis 8 Aufgaben mit zusammen 100 Punkten; die zweite etwas schwerer. Alles auf Deutsch, Formeln in Klartext (z. B. sigma = F / A). Lösungen fachlich korrekt und nachvollziehbar.`;
+ const opts={modelTier:'complex'};if(mat.images.length)opts.images=mat.images;
+ const j=await rt.sample.json(prompt,opts);
+ if(!j||!Array.isArray(j.themen)||!j.themen.length)return null;
+ const s=v=>String(v??'').slice(0,4000);
+ const topics=j.themen.slice(0,10).map(t=>{const m=match(t.name+' '+(t.inhalt||''),'')[0];return {name:s(t.name),inhalt:s(t.inhalt),w:Math.max(1,Math.min(3,+t.gewicht||2)),ref:m?m.id:null}});
+ const ueb=(j.uebungen||[]).slice(0,20).map(u=>({thema:s(u.thema),q:s(u.aufgabe),a:s(u.loesung)}));
+ const kl=(j.klausuren||[]).slice(0,3).map((k,i)=>({titel:s(k.titel)||'Probeklausur '+(i+1),min:Math.max(15,Math.min(240,+k.minuten||90)),tasks:(k.aufgaben||[]).slice(0,12).map(a=>({q:s(a.text),pt:Math.max(1,+a.punkte||10),a:s(a.loesung)}))})).filter(k=>k.tasks.length);
+ return {title:s(j.titel).slice(0,80)||e.text.slice(0,60),topics,ueb,kl}}
+
+function taskFrom(t){if(t.g&&LF.gen[t.g]){const r=LF.gen[t.g]();return {thema:t.t,q:r.q,a:r.a+'\n\nRechenweg:\n'+r.s,v:r.v}}
+ const q=t.q.length?t.q[Math.floor(Math.random()*t.q.length)]:null;return q?{thema:t.t,q:q[0],a:q[1]}:{thema:t.t,q:'Erkläre in eigenen Worten: '+t.t,a:t.k.join('\n')}}
+function offlineExam(e,found){
+ let ts=found.slice(0,8);if(!ts.length)ts=topicsOf(LV[e.level]).slice(0,5);
+ e.title=e.text.length>60?e.text.slice(0,57)+' …':e.text;
+ e.topics=ts.map(t=>({name:t.t,inhalt:t.d+' '+t.k[0],w:2,ref:t.id}));
+ e.ueb=[];for(let r=0;e.ueb.length<Math.min(14,ts.length*3);r++)for(const t of ts){if(e.ueb.length>=14)break;e.ueb.push(taskFrom(t))}
+ e.kl=[1,2].map(n=>{const tasks=shuffle(ts).flatMap(t=>[taskFrom(t),...(ts.length<4?[taskFrom(t)]:[])]).slice(0,7);const pt=Math.floor(100/tasks.length);
+  return {titel:'Probeklausur '+n,min:Math.max(30,tasks.length*12),tasks:tasks.map((x,i)=>({q:x.q,a:x.a,v:x.v,pt:i===tasks.length-1?100-pt*(tasks.length-1):pt}))}})}
+
+function buildPlan(e){
+ const N=Math.max(1,diff(today(),e.date));const T=e.topics.length||1;const days=[...Array(N)].map((_,i)=>({d:addD(today(),i),it:[]}));
+ const add=(i,k,t,x={})=>days[Math.min(N-1,Math.max(0,i))].it.push({id:uid(),k,t,...x,done:false});
+ const name=i=>e.topics[i]?e.topics[i].name:'Thema';
+ const K=e.kl.length;
+ if(N<=2){e.topics.forEach((t,i)=>add(0,'lernen','Kernwissen lernen: '+t.name,{ti:i}));add(0,'ueben','Übungen 1 bis '+Math.min(6,e.ueb.length)+' rechnen',{tab:'ueb'});
+  if(K)add(N-1,'klausur',e.kl[0].titel+' unter Zeitdruck schreiben',{kl:0});add(N-1,'wdh','Fehler aus der Probeklausur nacharbeiten, früh schlafen');}
+ else{const learnD=Math.max(1,Math.round(N*.5)),pracD=Math.max(1,Math.round(N*.25));
+  e.topics.forEach((t,i)=>{const d=Math.floor(i*learnD/T);add(d,'lernen','Kernwissen lernen: '+t.name,{ti:i});add(d+1,'ueben','Übungen zu '+t.name,{ti:i,tab:'ueb'})});
+  for(let d=0;d<learnD;d++)if(!days[d].it.some(x=>x.k==='lernen')){const i=Math.floor(Math.random()*Math.min(T,Math.ceil((d+1)*T/learnD)));add(d,'wdh','Wiederholen: '+name(i)+' (15 Minuten)',{ti:i})}
+  const u=e.ueb.length,per=Math.max(2,Math.ceil(u/pracD));for(let p=0;p<pracD;p++){const a=p*per+1,b=Math.min(u,(p+1)*per);if(a<=b)add(learnD+p,'ueben',`Übungen ${a} bis ${b} rechnen und Lösungen vergleichen`,{tab:'ueb'})}
+  if(K)add(learnD+pracD-1,'klausur',e.kl[0].titel+' unter Zeitdruck schreiben',{kl:0});
+  const restStart=learnD+pracD;for(let d=restStart;d<N;d++){const i=(d-restStart)%T;add(d,'wdh','Schwachstellen wiederholen: '+name(i),{ti:i})}
+  if(K>1)add(Math.max(restStart,N-2),'klausur',e.kl[1].titel+' schreiben',{kl:1});
+  add(N-1,'wdh','Kurz alle Themen überfliegen, Formeln prüfen, früh schlafen')}
+ return days.flatMap(x=>x.it.map(i=>({...i,d:x.d})))}
+
+/* ---------- Stufe ---------- */
+function vLevel(l){const subs=subjectsOf(l);document.title='Lernfix · '+l.name;
+ view.innerHTML=`<div class="head" style="--c:${l.color}"><div><a class="crumb" href="#start">Start</a><h1>${esc(l.name)}</h1><p>${esc(l.sub)} · ${subs.reduce((n,s)=>n+s.topics.length,0)} Themen</p></div><a class="btn" href="#start">Klausur planen</a></div>
+ ${subs.map(s=>`<section class="subj" style="--c:${colorOf(s.level)}"><h2>${esc(s.name)}${s.level!==l.id?` <small>aus ${esc(LV[s.level].name)}</small>`:''}</h2><div class="tops">${s.topics.map(t=>{const p=prog(t.id);return `<a class="top1" href="#thema-${t.id}"><b>${esc(t.t)}</b><span>${esc(t.d)}</span><span class="st">${mastered(t.id)?'<span class="tag ok">sitzt</span>':p.r||p.w?`<span class="tag">${p.r} richtig</span>`:''}${t.g?'<span class="tag">Trainer</span>':''}</span></a>`}).join('')}</div></section>`).join('')}${foot()}`}
+
+/* ---------- Thema ---------- */
+function vTopic(t){const l=LV[t.level],c=l.color;document.title='Lernfix · '+t.t;
+ st.last=[t.id,...st.last.filter(x=>x!==t.id)].slice(0,12);save();
+ view.innerHTML=`<div class="head" style="--c:${c}"><div><a class="crumb" href="#stufe-${l.id}">${esc(l.name)} · ${esc(SUBJ[t.subj].name)}</a><h1>${esc(t.t)}</h1><p>${esc(t.d)}</p></div></div>
+ <div class="tgrid" style="--c:${c}">
+  <div class="card"><h2>Das Wichtigste</h2><ol class="facts">${t.k.map(k=>`<li>${esc(k)}</li>`).join('')}</ol></div>
+  <div class="card"><h2>Quiz</h2><div class="qz" id="qz"></div><div class="acts" style="margin-top:12px"><button class="btn sm alt" id="qnew" type="button">Neu mischen</button></div></div>
+  ${t.g?`<div class="card trainer"><h2>Rechentrainer</h2><div class="task" id="tq"></div><form class="ans" id="tf"><input id="ta" inputmode="text" autocomplete="off" aria-label="Deine Lösung" placeholder="Deine Lösung"><button class="btn col" type="submit">Prüfen</button><button class="btn alt" id="ts" type="button">Lösung</button><button class="btn alt" id="tn" type="button">Neue Aufgabe</button></form><div id="to"></div><p class="note" id="tc"></p></div>`:''}
+  <div class="card" id="tutor" ${rt.sample?'':'hidden'}><h2>KI-Tutor</h2><div class="acts"><button class="btn col" id="ex1" type="button">Erklär es mir</button><button class="btn alt" id="ex2" type="button">5 neue Aufgaben</button></div>
+   <form class="ans" id="askt" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><input id="tq2" style="flex:1;min-width:180px" placeholder="Frag etwas zu diesem Thema" aria-label="Frage an den KI-Tutor"><button class="btn sm" type="submit">Fragen</button></form>
+   <div class="out ai" id="aio" hidden></div></div>
+ </div>${foot()}`;
+ drawQuiz(t);$('#qnew').onclick=()=>drawQuiz(t);
+ if(t.g)trainer(t);
+ if(rt.sample)tutor(t);}
+function hit(t,ok){const p={...prog(t.id)};ok?p.r++:p.w++;p.seen=today();st.p[t.id]=p;save();learned()}
+function drawQuiz(t){const el=$('#qz');el.innerHTML=shuffle(t.q).map((q,i)=>{const o=q[2]&&q[2].length?shuffle([q[1],...q[2]]):null;
+ return `<div class="qq" data-i="${t.q.indexOf(q)}"><p>${esc(q[0])}</p>${o?`<div class="opts">${o.map(x=>`<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`:`<button class="btn sm alt" data-show type="button">Lösung zeigen</button>`}<div class="res"></div></div>`}).join('')||'<p class="note">Für dieses Thema gibt es den Trainer.</p>';
+ el.onclick=e=>{const b=e.target.closest('button');if(!b)return;const qq=b.closest('.qq');const q=t.q[+qq.dataset.i];
+  if(b.hasAttribute('data-show')){qq.querySelector('.res').innerHTML=`<div class="out">${esc(q[1])}</div>`;b.remove();return}
+  if(qq.dataset.done)return;qq.dataset.done=1;const ok=b.dataset.v===q[1];b.classList.add(ok?'right':'wrong');
+  if(!ok)qq.querySelectorAll('.opts button').forEach(x=>{if(x.dataset.v===q[1])x.classList.add('right')});hit(t,ok)}}
+function trainer(t){let cur=null,tried=false;const sc={r:0,w:0};
+ const next=()=>{cur=LF.gen[t.g]();tried=false;$('#tq').textContent=cur.q;$('#ta').value='';$('#to').innerHTML='';};
+ const count=()=>{$('#tc').textContent=sc.r+sc.w?`Diese Runde: ${sc.r} richtig, ${sc.w} falsch`:'Unbegrenzt neue Aufgaben, jede mit Rechenweg.'};
+ $('#tf').onsubmit=e=>{e.preventDefault();const v=$('#ta').value.trim();if(!v)return;const ok=LF.check(v,cur.v);
+  if(ok===null){$('#to').innerHTML=`<div class="out">${esc(cur.a)}\n\n${esc(cur.s)}</div>`;return}
+  if(!tried){tried=true;ok?sc.r++:sc.w++;hit(t,ok);count()}
+  $('#to').innerHTML=ok?`<div class="out ok">Richtig! ${esc(cur.a)}\n\n${esc(cur.s)}</div>`:`<div class="out bad">Noch nicht. Versuch es nochmal oder schau dir die Lösung an.</div>`};
+ $('#ts').onclick=()=>{if(!tried){tried=true;sc.w++;hit(t,false);count()}$('#to').innerHTML=`<div class="out">${esc(cur.a)}\n\nRechenweg:\n${esc(cur.s)}</div>`};
+ $('#tn').onclick=next;next();count()}
+let aiCtl=null;
+function tutor(t){const out=$('#aio'),L=LV[t.level];
+ const ctx=`Thema: ${t.t} (${SUBJ[t.subj].name}, ${L.name}, ${L.sub}). Kurzbeschreibung: ${t.d}. Kernwissen: ${t.k.join(' | ')}`;
+ const run=async(prompt)=>{if(aiCtl)aiCtl.abort();aiCtl=new AbortController();out.hidden=false;out.innerHTML=spinner('Einen Moment …');
+  try{const r=await rt.sample(prompt,{signal:aiCtl.signal,onText:({text})=>renderAI(out,text)});renderAI(out,r.text);learned()}
+  catch(e){if(e&&e.name==='AbortError')return;out.textContent=e&&e.code==='rate_limited'?'Die KI ist gerade ausgelastet. Versuch es in einer Minute nochmal.':'Die KI ist gerade nicht erreichbar.'}};
+ $('#ex1').onclick=()=>run(`Du bist ein geduldiger Nachhilfelehrer. Erkläre einem Lernenden der Stufe ${L.name} das folgende Thema verständlich, mit einem durchgerechneten Beispiel und typischen Fehlern. Nutze kurze Absätze und Überschriften mit #. Formeln in Klartext. Deutsch.\n${ctx}`);
+ $('#ex2').onclick=()=>run(`Erstelle 5 neue Übungsaufgaben zum folgenden Thema, vom Leichten zum Schweren, passend für ${L.name}. Gib zu jeder Aufgabe danach unter „Lösung“ den vollständigen Lösungsweg. Überschrift je Aufgabe mit #. Deutsch.\n${ctx}`);
+ $('#askt').onsubmit=e=>{e.preventDefault();const q=$('#tq2').value.trim();if(!q)return;run(`Beantworte die Frage eines Lernenden (${L.name}) kurz, richtig und verständlich, gern mit Beispiel. Deutsch.\n${ctx}\nFrage: ${q}`)}}
+
+/* ---------- Klausur ---------- */
+let examTab='plan',run=null;
+function vExam(e){const c=colorOf(e.level),s=examStats(e);document.title='Lernfix · '+e.title;
+ const left=s.left>1?`noch ${s.left} Tage`:s.left===1?'morgen':s.left===0?'heute':'vorbei';
+ view.innerHTML=`<div class="head" style="--c:${c}"><div><a class="crumb" href="#start">Start · Klausur</a><h1>${esc(e.title)}</h1><p>${esc(fdateL(e.date))} · ${left} · ${s.done} von ${s.total} Schritten erledigt${e.ai?'':' · aus dem Lernfix-Stoff'}</p></div><div class="acts"><button class="btn alt" id="del" type="button">Löschen</button></div></div>
+ <div class="tabs" id="tabs">${[['plan','Lernplan'],['ueb','Übungen'],['kl','Probeklausuren'],['th','Themen']].map(([k,n])=>`<button class="chip" type="button" data-t="${k}" aria-pressed="${examTab===k}">${n}</button>`).join('')}</div>
+ <div id="tab" style="--c:${c}"></div>${foot()}`;
+ $('#tabs').onclick=ev=>{const b=ev.target.closest('[data-t]');if(b){examTab=b.dataset.t;run=null;vExam(e)}};
+ $('#del').onclick=ev=>{const b=ev.currentTarget;if(b.dataset.sure){delete st.exams[e.id];save(e.id);location.hash='start';return}b.dataset.sure=1;b.textContent='Wirklich löschen?';setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent='Löschen'}},4000)};
+ ({plan:tPlan,ueb:tUeb,kl:tKl,th:tTh})[examTab](e)}
+function tPlan(e){const el=$('#tab'),t=today();const by={};for(const i of e.plan)(by[i.d]=by[i.d]||[]).push(i);
+ const KN={lernen:'Lernen',ueben:'Üben',klausur:'Probeklausur',wdh:'Wiederholen',frei:'Frei'};
+ const link=i=>{const tp=i.ti!=null&&e.topics[i.ti];if(i.kl!=null)return `<a href="#" data-kl="${i.kl}">${esc(i.t)}</a>`;if(i.tab)return `<a href="#" data-tab="${i.tab}">${esc(i.t)}</a>`;if(tp&&tp.ref)return `<a href="#thema-${tp.ref}">${esc(i.t)}</a>`;return esc(i.t)};
+ el.innerHTML=`<div class="plan">${Object.keys(by).sort().map(d=>{const dd=pd(d);return `<div class="day ${d===t?'today':''} ${d<t?'past':''}"><div class="dt">${dd.getDate()}.${dd.getMonth()+1}.<small>${d===t?'Heute':WD[dd.getDay()]}</small></div><div class="items">${by[d].map(i=>`<label class="it ${i.done?'done':''}"><input type="checkbox" data-id="${i.id}" ${i.done?'checked':''}><span class="k ${i.k}">${KN[i.k]||''}</span><span class="tx">${link(i)}</span></label>`).join('')}</div></div>`}).join('')}
+  <div class="day" style="--c:#ff3d7f"><div class="dt">${pd(e.date).getDate()}.${pd(e.date).getMonth()+1}.<small>Klausur</small></div><div class="items"><div class="it"><span class="k klausur">Klausur</span><span class="tx"><b>Viel Erfolg!</b> Ausgeschlafen, Taschenrechner und Formelsammlung dabei.</span></div></div></div></div>`;
+ el.onchange=ev=>{const id=ev.target.dataset.id;const i=e.plan.find(x=>x.id===id);if(i){i.done=ev.target.checked;ev.target.closest('.it').classList.toggle('done',i.done);save(e.id);if(i.done)learned()}};
+ el.onclick=ev=>{const a=ev.target.closest('a[data-kl],a[data-tab]');if(!a)return;ev.preventDefault();if(a.dataset.kl!=null){examTab='kl';vExam(e);startKl(e,+a.dataset.kl)}else{examTab=a.dataset.tab;vExam(e)}}}
+function tUeb(e){const el=$('#tab');
+ el.innerHTML=`${e.ueb.map((u,i)=>`<div class="task"><div class="th"><span class="nr">${i+1}</span><div class="q"><span class="note">${esc(u.thema||'')}</span>\n${esc(u.q)}</div></div><div class="acts"><button class="btn sm alt" data-s="${i}" type="button">Lösung zeigen</button>${u.ok!=null?`<span class="tag ${u.ok?'ok':''}">${u.ok?'konnte ich':'noch üben'}</span>`:''}</div><div class="res" id="ur${i}"></div></div>`).join('')}
+ <div class="acts"><button class="btn col" id="more" type="button">Mehr Übungen</button></div><div id="moreo"></div>`;
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.s!=null){const i=+b.dataset.s,u=e.ueb[i];$('#ur'+i).innerHTML=`<div class="out ok">${esc(u.a)}</div><div class="score"><button class="btn sm col" data-ok="${i}" type="button">Konnte ich</button><button class="btn sm alt" data-no="${i}" type="button">Noch üben</button></div>`;return}
+  if(b.dataset.ok!=null||b.dataset.no!=null){const i=+(b.dataset.ok??b.dataset.no);e.ueb[i].ok=b.dataset.ok!=null;save(e.id);learned();tUeb(e);return}
+  if(b.id==='more'){b.disabled=true;
+   if(rt.sample){$('#moreo').innerHTML=spinner('Neue Übungen werden geschrieben …');
+    try{const j=await rt.sample.json(`Erstelle 6 neue, abwechslungsreiche Übungsaufgaben mit vollständigem Lösungsweg für diese Klausur. Stufe: ${LV[e.level].name}. Klausur: ${e.title}. Themen: ${e.topics.map(t=>t.name).join('; ')}. Bisherige Aufgaben nicht wiederholen. Nur JSON: {"uebungen":[{"thema":"","aufgabe":"","loesung":""}]}. Deutsch.`,{modelTier:'default'});
+     for(const u of (j.uebungen||[]).slice(0,8))e.ueb.push({thema:String(u.thema||''),q:String(u.aufgabe||''),a:String(u.loesung||'')});save(e.id);tUeb(e)}catch(x){$('#moreo').innerHTML='';toast('KI nicht erreichbar, ich nehme den Lernfix-Stoff.');moreOffline(e)}}
+   else moreOffline(e)}}}
+function moreOffline(e){const ts=e.topics.map(t=>t.ref&&TOP[t.ref]).filter(Boolean);if(!ts.length){toast('Für diese Themen gibt es keine weiteren Aufgaben im Lernfix-Stoff.');return}for(let i=0;i<6;i++)e.ueb.push(taskFrom(ts[i%ts.length]));save(e.id);tUeb(e)}
+function tKl(e){const el=$('#tab');if(run&&run.e===e.id)return drawRun(e);
+ el.innerHTML=e.kl.length?e.kl.map((k,i)=>{const r=e.res[i];const max=k.tasks.reduce((n,t)=>n+t.pt,0);return `<div class="task"><div class="th"><span class="nr">${i+1}</span><div class="q"><b>${esc(k.titel)}</b>\n${k.tasks.length} Aufgaben · ${k.min} Minuten · ${max} Punkte${r?`\nLetztes Ergebnis: ${r.pts} von ${max} Punkten (${Math.round(r.pts/max*100)} %) am ${fdate(r.at)}`:''}</div></div><button class="btn col" data-k="${i}" type="button">${r?'Nochmal schreiben':'Starten'}</button></div>`}).join(''):'<div class="empty">Keine Probeklausur vorhanden.</div>';
+ el.onclick=ev=>{const b=ev.target.closest('[data-k]');if(b)startKl(e,+b.dataset.k)}}
+function startKl(e,k){run={e:e.id,k,ans:{},t0:Date.now(),done:false,pts:{}};drawRun(e)}
+let tick=null;
+function drawRun(e){const el=$('#tab'),k=e.kl[run.k],max=k.tasks.reduce((n,t)=>n+t.pt,0);clearInterval(tick);
+ el.innerHTML=`<div class="sticky"><b>${esc(k.titel)}</b><span class="timer" id="tm"></span><span class="acts">${run.done?`<b id="sum"></b><button class="btn alt sm" id="back" type="button">Zur Übersicht</button>`:`<button class="btn col" id="sub" type="button">Abgeben</button>`}</span></div>
+ ${k.tasks.map((t,i)=>`<div class="task"><div class="th"><span class="nr">${i+1}</span><div class="q">${esc(t.q)}</div><span class="pt">${t.pt} P.</span></div>
+  ${run.done?`<div class="out">${esc(run.ans[i]||'(keine Antwort)')}</div><div class="out ok">Lösung:\n${esc(t.a)}</div><div class="score"><label class="l" for="p${i}">Deine Punkte</label><input id="p${i}" data-p="${i}" type="number" min="0" max="${t.pt}" step="0.5" value="${run.pts[i]??''}" style="width:110px">${rt.sample?`<button class="btn sm alt" data-ai="${i}" type="button">KI bewerten lassen</button>`:''}</div><div id="fb${i}"></div>`:`<textarea data-a="${i}" aria-label="Antwort Aufgabe ${i+1}" placeholder="Deine Lösung mit Rechenweg">${esc(run.ans[i]||'')}</textarea>`}</div>`).join('')}`;
+ const tm=$('#tm');const upd=()=>{const s=Math.max(0,k.min*60-Math.floor((Date.now()-run.t0)/1000));tm.textContent=run.done?'':`${Math.floor(s/60)}:${pad(s%60)}`;if(s===0&&!run.done){toast('Die Zeit ist um.');}};
+ if(!run.done){upd();tick=setInterval(()=>{if(!tm.isConnected)return clearInterval(tick);upd()},1000)}
+ const sum=()=>{const p=Object.values(run.pts).reduce((a,b)=>a+(+b||0),0);const s=$('#sum');if(s)s.textContent=`${p} / ${max} Punkte`;e.res[run.k]={pts:p,at:today()};save(e.id)};
+ if(run.done)sum();
+ el.oninput=ev=>{const a=ev.target.dataset.a,p=ev.target.dataset.p;if(a!=null)run.ans[a]=ev.target.value;if(p!=null){run.pts[p]=Math.min(k.tasks[p].pt,Math.max(0,+ev.target.value||0));sum()}};
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;
+  if(b.id==='sub'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich abgeben?';return}run.done=true;
+   k.tasks.forEach((t,i)=>{if(t.v!=null&&run.ans[i]&&LF.check(run.ans[i],t.v))run.pts[i]=t.pt});learned();drawRun(e);window.scrollTo(0,0);return}
+  if(b.id==='back'){run=null;tKl(e);return}
+  if(b.dataset.ai!=null){const i=+b.dataset.ai,t=k.tasks[i],fb=$('#fb'+i);fb.innerHTML=spinner('Wird bewertet …');
+   try{const j=await rt.sample.json(`Bewerte die Antwort eines Lernenden (${LV[e.level].name}) auf eine Klausuraufgabe fair wie eine Lehrkraft. Aufgabe: """${t.q}""" Musterlösung: """${t.a}""" Höchstpunktzahl: ${t.pt}. Antwort des Lernenden: """${run.ans[i]||''}""" Antworte nur mit JSON: {"punkte":Zahl,"feedback":"2 bis 4 Sätze: was stimmt, was fehlt, wie man es verbessert"}`,{modelTier:'default'});
+    const p=Math.max(0,Math.min(t.pt,+j.punkte||0));run.pts[i]=p;$('#p'+i).value=p;fb.innerHTML=`<div class="out">${esc(j.feedback||'')}</div>`;sum()}
+   catch(x){fb.innerHTML='<p class="note">Bewertung gerade nicht möglich.</p>'}}}}
+function tTh(e){$('#tab').innerHTML=`<div class="tops">${e.topics.map(t=>`${t.ref?`<a class="top1" href="#thema-${t.ref}">`:'<div class="top1">'}<b>${esc(t.name)}</b><span>${esc(t.inhalt)}</span><span class="st">${'<span class="tag">wichtig</span>'.repeat(t.w>=3?1:0)}${t.ref?'<span class="tag ok">im Lernfix öffnen</span>':''}</span>${t.ref?'</a>':'</div>'}`).join('')}</div>`}
+
+/* ---------- Zugang: Passwörter ---------- */
+const enc=new TextEncoder();
+async function hashPw(pw,salt,it){const k=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:it,hash:'SHA-256'},k,256);return [...new Uint8Array(bits)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+const uname=s=>norm(s).trim().replace(/\s+/g,'.').replace(/[^a-z0-9.]/g,'').slice(0,30);
+const rnd=n=>{const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%n};
+const WORDS='Apfel Birne Wolke Sonne Tiger Kiwi Mond Stern Fuchs Adler Kugel Pinsel Hafen Insel Kompass Rakete Zebra Lama Brezel Welle Gipfel Anker Feder Kiesel Laterne Mosaik Nebel Orbit Palme Quelle Robbe Segel Tulpe Uhu Vulkan Wal Zirkel Biber Delfin Elch Funke Gletscher Honig Igel Jaguar Kakao Lotus Mango Narwal Otter Pixel'.split(' ');
+const genPw=()=>`${WORDS[rnd(WORDS.length)]}-${WORDS[rnd(WORDS.length)]}-${WORDS[rnd(WORDS.length)]}-${10+rnd(90)}`;
+const getSession=()=>{try{return JSON.parse(localStorage.getItem('lernfix.session')||'null')}catch(e){return null}};
+const setSession=v=>{try{v?localStorage.setItem('lernfix.session',JSON.stringify(v)):localStorage.removeItem('lernfix.session')}catch(e){}};
+async function getAcc(u){try{const s=await rt.db.doc('accounts/'+u).get();return s.exists?s.data():null}catch(e){return null}}
+
+/* ---------- Verwaltung ---------- */
+let accUnsub=null,lastCred='';
+function vAdmin(){document.title='Lernfix · Verwaltung';
+ view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Lege Zugänge an. Wer deinen Link öffnet, meldet sich mit Benutzername und Passwort an.</p></div></div>
+ <div class="tgrid"><div class="card"><h2>Neuer Zugang</h2>
+  <form class="form2" id="af"><div><label class="l" for="an">Name</label><input id="an" required placeholder="z. B. Lena Schmidt"></div>
+  <div><label class="l" for="au">Benutzername</label><input id="au" required pattern="[a-z0-9.]{3,30}" placeholder="lena.schmidt"></div>
+  <div><label class="l" for="ap">Passwort</label><input id="ap" required minlength="8"></div>
+  <div class="acts"><button class="btn sm alt" id="aroll" type="button">Neues Passwort</button><button class="btn" type="submit">Zugang anlegen</button></div></form>
+  <p class="err" id="aerr"></p><div id="acred"></div></div>
+  <div class="card"><h2>So teilst du Lernfix</h2><p>Teile den Link über „Teilen“ auf claude.ai und schick ihn zusammen mit Benutzername und Passwort. Eingeladene brauchen ein kostenloses claude.ai-Konto, weil Anmeldung, Speicherstand und KI darüber laufen.</p><p class="note">Passwörter werden nur als Hash (PBKDF2) gespeichert, nicht im Klartext. Du siehst ein Passwort genau einmal beim Anlegen. Vergessen? Einfach ein neues vergeben.</p></div></div>
+ <section class="blk"><div class="sh"><h2>Zugänge</h2></div><div class="acc" id="acl">${spinner('Lade Zugänge …')}</div></section>${foot()}`;
+ const an=$('#an'),au=$('#au'),ap=$('#ap');ap.value=genPw();let touched=false;
+ an.oninput=()=>{if(!touched)au.value=uname(an.value)};au.oninput=()=>{touched=true;au.value=uname(au.value)};
+ $('#aroll').onclick=()=>ap.value=genPw();
+ if(lastCred)showCred(lastCred);
+ $('#af').onsubmit=async ev=>{ev.preventDefault();const err=$('#aerr');err.textContent='';const u=uname(au.value);if(u.length<3){err.textContent='Benutzername zu kurz.';return}
+  if(await getAcc(u)){err.textContent='Diesen Benutzernamen gibt es schon.';return}
+  const salt=uid()+uid(),pw=ap.value;try{const hash=await hashPw(pw,salt,CONFIG.iterations);
+   await rt.db.doc('accounts/'+u).set({name:an.value.trim().slice(0,60),salt,hash,it:CONFIG.iterations,active:true,created:today()});
+   showCred(`Lernfix${CONFIG.url?': '+CONFIG.url:''}\nBenutzername: ${u}\nPasswort: ${pw}`);an.value='';au.value='';touched=false;ap.value=genPw();toast('Zugang angelegt')}
+  catch(x){err.textContent='Speichern ging nicht. Bist du als Besitzer angemeldet?'}};
+ if(accUnsub)accUnsub();const tm=setTimeout(()=>{const l=$('#acl');if(l&&l.querySelector('.spin'))l.innerHTML='<p class="note">Zugänge konnten nicht geladen werden.</p>'},10000);
+ accUnsub=rt.db.collection('accounts').onSnapshot(snap=>{clearTimeout(tm);drawAcc(snap.docs.map(d=>({u:d.id,...d.data()})))},()=>{clearTimeout(tm)});}
+function showCred(t){lastCred=t;const el=$('#acred');if(!el)return;el.innerHTML=`<div class="cred" id="credt"></div><div class="acts" style="margin-top:10px"><button class="btn sm" id="cc" type="button">Zugangsdaten kopieren</button><button class="btn sm alt" id="cx" type="button">Ausblenden</button></div>`;
+ $('#credt').textContent=t;$('#cc').onclick=()=>copy(t);$('#cx').onclick=()=>{lastCred='';el.innerHTML=''}}
+function drawAcc(list){const el=$('#acl');if(!el)return;list.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ el.innerHTML=list.length?list.map(a=>`<div class="accrow"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)} · angelegt ${a.created?fdate(a.created):''} · ${a.active===false?'gesperrt':'aktiv'}</small></div>
+  <button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button><button class="btn sm alt" data-del="${esc(a.u)}" type="button">Löschen</button></div>`).join(''):'<div class="empty">Noch keine Zugänge. Lege oben den ersten an.</div>';
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const a=list.find(x=>x.u===(b.dataset.pw||b.dataset.lock||b.dataset.del));if(!a)return;const ref=rt.db.doc('accounts/'+a.u);const {u:_u,...rest}=a;
+  try{if(b.dataset.pw){const pw=genPw(),salt=uid()+uid();const hash=await hashPw(pw,salt,CONFIG.iterations);await ref.set({...rest,salt,hash,it:CONFIG.iterations});showCred(`Lernfix${CONFIG.url?': '+CONFIG.url:''}\nBenutzername: ${a.u}\nNeues Passwort: ${pw}`);window.scrollTo(0,0)}
+   else if(b.dataset.lock){await ref.set({...rest,active:a.active===false})}
+   else if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich löschen?';return}await ref.delete();toast('Zugang gelöscht')}}catch(x){toast('Ging nicht: '+(x&&x.message||'Fehler'))}}}
+
+/* ---------- Suche ---------- */
+function bindSearch(){const q=$('#q'),hits=$('#hits');
+ q.addEventListener('input',()=>{const v=q.value.trim();if(v.length<2){hits.hidden=true;return}const n=norm(v);
+  const res=IDX.filter(x=>x.title.includes(n)||x.subj.includes(n)||x.body.includes(n)).sort((a,b)=>(b.title.includes(n)-a.title.includes(n))).slice(0,12);
+  hits.innerHTML=res.length?res.map(x=>`<a href="#thema-${x.t.id}" style="--c:${colorOf(x.t.level)}"><span class="dot"></span><span><b>${esc(x.t.t)}</b><small>${esc(LV[x.t.level].name)} · ${esc(SUBJ[x.t.subj].name)}</small></span></a>`).join(''):'<p class="note" style="padding:8px 10px;margin:0">Nichts gefunden. Im Klausur-Feld kannst du jedes Thema eingeben.</p>';hits.hidden=false});
+ hits.addEventListener('click',()=>{hits.hidden=true;q.value=''});
+ document.addEventListener('click',e=>{if(!e.target.closest('.search'))hits.hidden=true});
+ q.addEventListener('keydown',e=>{if(e.key==='Escape'){hits.hidden=true;q.blur()}if(e.key==='Enter'){const a=hits.querySelector('a');if(a){location.hash=a.getAttribute('href').slice(1);hits.hidden=true;q.value=''}}})}
+
+/* ---------- Start der App ---------- */
+const gmsg=t=>{$('#gmsg').textContent=t};
+async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
+ if(rt.user&&rt.user.id){try{rt.uid=await rt.user.id()}catch(e){}}
+ loadLocal();renderStreak();route();
+ if(rt.db&&rt.uid){await loadRemote();renderStreak();if(!document.querySelector('#kt:focus,textarea:focus,input:focus'))route()}
+ $('#adminlink').hidden=!rt.owner;$('#logout').hidden=!rt.account;
+ $('#logout').onclick=()=>{setSession(null);location.reload()}}
+async function boot(){bindSearch();
+ if(!rt.claude){rt.standalone=true;return enter()}
+ const wait=(p,ms)=>Promise.race([Promise.resolve(p).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms))]);
+ window.claude.use('sample').then(s=>{rt.sample=s;const t=$('#tutor');if(t&&s&&/^#thema-/.test(location.hash))route()}).catch(()=>{});
+ window.claude.use('dictation').then(d=>{rt.dict=d;const m=$('#mic');if(m&&d)setupMic(m,$('#kt'))}).catch(()=>{});
+ rt.user=await wait(window.claude.use('user'),20000);
+ try{rt.owner=rt.user&&rt.user.isOwner?!!(await wait(rt.user.isOwner(),8000)):false}catch(e){rt.owner=false}
+ rt.db=await wait(window.claude.use('db'),20000);
+ if(rt.owner)return enter();
+ if(!rt.db){gmsg('Bitte melde dich bei claude.ai an und öffne den Link danach erneut. Lernfix prüft deinen Zugang über dein claude.ai-Konto.');return}
+ const s=getSession();if(s&&s.u){const a=await getAcc(s.u);if(a&&a.active!==false&&a.hash===s.h){rt.account={u:s.u,name:a.name||s.u};return enter()}setSession(null)}
+ gmsg('Melde dich mit den Zugangsdaten an, die du bekommen hast.');const f=$('#gform');f.hidden=false;$('#gu').focus();
+ f.onsubmit=async ev=>{ev.preventDefault();const err=$('#gerr');err.textContent='';const btn=f.querySelector('button');btn.disabled=true;
+  const u=uname($('#gu').value),pw=$('#gp').value;const a=await getAcc(u);
+  let ok=false;if(a&&a.active!==false){try{ok=(await hashPw(pw,a.salt,a.it||CONFIG.iterations))===a.hash}catch(x){}}
+  btn.disabled=false;if(!ok){err.textContent=a&&a.active===false?'Dieser Zugang ist gesperrt.':'Benutzername oder Passwort stimmt nicht.';return}
+  setSession({u,h:a.hash});rt.account={u,name:a.name||u};enter()}}
+boot();
+}
