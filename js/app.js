@@ -82,7 +82,8 @@ window.addEventListener('hashchange',route);
 
 /* ---------- Start ---------- */
 const MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-let files=[];
+let files=[];const picked=new Set();
+const SUGG=['Klasse 3: Einmaleins und schriftliches Rechnen','Mathe Klasse 8: lineare Funktionen und Gleichungen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','FHR Wirtschaft: Personalwirtschaft und Arbeitsrecht','Techniker: Statik mit Auflagerkräften und Fachwerken','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Meister: Arbeitsschutz und Instandhaltung'];
 function ring(pct,big,small,c){const r=28,C=2*Math.PI*r;return `<span class="ring" style="--c:${c}"><svg viewBox="0 0 66 66"><circle class="bg" cx="33" cy="33" r="${r}"/><circle class="fg" cx="33" cy="33" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg><b>${big}<small>${small}</small></b></span>`}
 function examStats(e){const items=e.plan||[];const done=items.filter(i=>i.done).length;return {done,total:items.length,pct:items.length?done/items.length:0,left:diff(today(),e.date)}}
 function vHome(){
@@ -99,7 +100,8 @@ function vHome(){
    <h2>Was brauchst du für deine Klausur?</h2>
    <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich, zum Beispiel: Technische Mechanik, Biegung und Torsion von Wellen, Auflagerkräfte am Träger"></textarea>
     <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
-   <div class="sugg" id="sugg">${['Mathe Klasse 8: lineare Funktionen und Gleichungen','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale'].map(s=>`<button type="button">${esc(s)}</button>`).join('')}</div>
+   <p class="note" style="margin:0">Oder tippe Vorschläge an, auch mehrere:</p>
+   <div class="sugg" id="sugg">${SUGG.map((s,i)=>`<button type="button" data-i="${i}" aria-pressed="false">${esc(s)}</button>`).join('')}</div>
    <div class="row">
     <div><label class="l" for="klv">Stufe</label><select id="klv"><option value="">Automatisch erkennen</option>${LF.levels.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></div>
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
@@ -128,7 +130,7 @@ function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
  try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
  kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
- $('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(b){kt.value=b.textContent;kt.focus()}});
+ picked.clear();$('#sugg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;picked.has(i)?picked.delete(i):picked.add(i);b.setAttribute('aria-pressed',picked.has(i))});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
  $('#uplab').hidden=!rt.sample;
@@ -171,8 +173,8 @@ async function readFiles(say){let text='';const images=[];const lim=rt.sample&&r
 
 /* ---------- Klausur anlegen ---------- */
 async function createExam(){
- const kt=$('#kt'),text=kt.value.trim(),date=$('#kd').value,out=$('#askout'),go=$('#go');
- if(text.length<4){toast('Schreib kurz, was in der Klausur drankommt.');kt.focus();return}
+ const kt=$('#kt'),date=$('#kd').value,out=$('#askout'),go=$('#go');const text=[kt.value.trim(),...[...picked].sort().map(i=>SUGG[i])].filter(Boolean).join('. ');
+ if(text.length<4){toast('Schreib kurz, was drankommt, oder tippe einen Vorschlag an.');kt.focus();return}
  if(!date||diff(today(),date)<1){toast('Wähle ein Datum ab morgen.');$('#kd').focus();return}
  const level=$('#klv').value||guessLevel(text)||'';
  let found=match(text,level);if(!found.length&&level)found=match(text,'');
@@ -374,13 +376,23 @@ const IKEY='lernfix.einladungen';
 const getInv=()=>{try{return JSON.parse(localStorage.getItem(IKEY)||'{}')}catch(e){return {}}};
 const credText=async m=>`Lernfix: ${await inviteLink(m)}\nBenutzername: ${m.u}\nPasswort: ${m.pw}`;
 let accUnsub=null,logUnsub=null,logins={},accs=[];
-const blocked={};
+const blocked={},upl={};
+async function checkUploads(){let ch=false;for(const m of getMine()){if(upl[m.u])continue;const j=await ghRaw('zugaenge/'+m.u+'.json');if(j&&j.hash){upl[m.u]=true;ch=true}}if(ch)drawAdmin()}
+function drawGh(){const el=$('#ghc');if(!el)return;const t=ghToken();
+ el.innerHTML=t?`<h2>GitHub ist verbunden</h2><p class="note">Neue Zugänge werden automatisch gespeichert. Damit kann sich jeder überall nur mit Benutzername und Passwort anmelden.</p><div class="acts"><button class="btn sm alt" id="ghall" type="button">Alle Zugänge hochladen</button><button class="btn sm alt" id="ghoff" type="button">Trennen</button></div>`
+ :`<h2>Einmal GitHub verbinden</h2><p>Dann kann sich jeder auf jedem Gerät nur mit Benutzername und Passwort anmelden, auch ohne Link.</p><ol class="note" style="padding-left:18px;margin:6px 0 12px"><li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub: neuen Token erstellen</a>.</li><li>Name „Lernfix“, Ablauf nach Wunsch. Bei „Repository access“ <b>Only select repositories</b> und <b>Lernfix</b> wählen.</li><li>Unter „Permissions“ bei <b>Contents</b> „Read and write“ wählen, dann „Generate token“.</li><li>Token kopieren und hier einfügen. Er bleibt nur auf diesem Gerät.</li></ol><form id="ghf" style="display:flex;gap:8px;flex-wrap:wrap"><input id="ght" style="flex:1;min-width:200px" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub-Token"><button class="btn" type="submit">Verbinden</button></form><p class="err" id="gherr"></p>`;
+ const f=$('#ghf');if(f)f.onsubmit=async ev=>{ev.preventDefault();const v=$('#ght').value.trim();if(!v)return;
+  try{const r=await fetch(`https://api.github.com/repos/${CONFIG.repo}`,{headers:{Authorization:'Bearer '+v,Accept:'application/vnd.github+json'}});const j=r.ok?await r.json():null;
+   if(!j||!j.permissions||!j.permissions.push){$('#gherr').textContent='Der Token hat keine Schreibrechte für Lernfix. Bitte Contents auf „Read and write“ stellen.';return}
+   localStorage.setItem(GHKEY,v);toast('GitHub verbunden');drawGh();await uploadAll()}catch(x){$('#gherr').textContent='Verbindung ging nicht.'}};
+ const all=$('#ghall');if(all)all.onclick=()=>uploadAll();const off=$('#ghoff');if(off)off.onclick=()=>{localStorage.removeItem(GHKEY);drawGh()}}
+async function uploadAll(){let n=0;for(const m of getMine()){const d=mineData(m);if(!d||upl[m.u])continue;try{await ghPut('zugaenge/'+m.u+'.json',d,'Zugang für '+(m.name||m.u));upl[m.u]=true;n++}catch(x){toast('Hochladen ging nicht: '+x.message);break}}if(n)toast(n+' Zugänge hochgeladen');drawAdmin()}
 const liveList=()=>rt.standalone?((window.LF_ACCESS||{}).accounts||[]):accs;
 const mineData=m=>m.data||(m.line?(()=>{try{const j=JSON.parse(m.line.trim().replace(/,$/,''));const {u,...d}=j;return d}catch(e){return null}})():null);
 async function checkBlocked(){if(!rt.standalone)return;let ch=false;for(const m of getMine()){const v=await isBlocked(m.u);if(v!==!!blocked[m.u]){blocked[m.u]=v;ch=true}}if(ch)drawAdmin()}
 function vAdmin(){document.title='Lernfix · Verwaltung';
  view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Name eingeben, Link erstellen. Der Zugang steht dann unten in der Liste, dort kopierst du Link und Passwort.</p></div></div>
- <div class="card"><div id="nosig"></div><form id="af" class="form2"><div><label class="l" for="an">Name der Person</label><input id="an" required placeholder="z. B. Lena Schmidt" autocomplete="off"></div>
+ ${rt.standalone?`<div class="card" id="ghc" style="margin-bottom:16px"></div>`:''}<div class="card"><div id="nosig"></div><form id="af" class="form2"><div><label class="l" for="an">Name der Person</label><input id="an" required placeholder="z. B. Lena Schmidt" autocomplete="off"></div>
  <div><label class="l" for="au">Benutzername</label><input id="au" placeholder="automatisch" autocomplete="off" autocapitalize="none"></div>
  <div><label class="l" for="ap">Passwort</label><input id="ap" placeholder="automatisch" autocomplete="off" autocapitalize="none"></div>
  <div><button class="btn" type="submit" style="width:100%">Link erstellen</button></div></form><p class="err" id="aerr"></p>
@@ -396,30 +408,34 @@ function vAdmin(){document.title='Lernfix · Verwaltung';
   const salt=uid()+uid();
   try{const hash=await hashPw(pw,salt,CONFIG.iterations);const acc={name,salt,hash,it:CONFIG.iterations,active:true,created:today()};
    if(!rt.standalone)await rt.db.doc('accounts/'+u).set(acc);
-   setMine([...getMine(),{u,name,pw,created:today(),data:{name,salt,hash,it:CONFIG.iterations,created:today()}}]);
+   const data={name,salt,hash,it:CONFIG.iterations,created:today()};setMine([...getMine(),{u,name,pw,created:today(),data}]);
+   if(rt.standalone&&ghToken()){try{await ghPut('zugaenge/'+u+'.json',data,'Zugang für '+name);upl[u]=true}catch(x){toast('Hochladen zu GitHub ging nicht: '+x.message)}}
    $('#an').value='';$('#au').value='';$('#ap').value='';drawAdmin();toast('Link für '+name+' erstellt');const row=document.querySelector(`[data-row="${u}"]`);if(row)row.scrollIntoView({behavior:'smooth',block:'center'})}
   catch(x){err.textContent='Speichern ging nicht.'}btn.disabled=false};
- if(rt.standalone){drawAdmin();checkBlocked();return}
+ if(rt.standalone){drawGh();drawAdmin();checkBlocked();checkUploads();return}
  if(accUnsub)accUnsub();if(logUnsub)logUnsub();const tm=setTimeout(()=>{const l=$('#acl');if(l&&l.querySelector('.spin'))l.innerHTML='<p class="note">Zugänge konnten nicht geladen werden.</p>'},10000);
  accUnsub=rt.db.collection('accounts').onSnapshot(snap=>{clearTimeout(tm);accs=snap.docs.map(d=>({u:d.id,...d.data()}));drawAdmin()},()=>clearTimeout(tm));
  logUnsub=rt.db.collection('logins').onSnapshot(snap=>{logins={};for(const d of snap.docs)logins[d.id]=d.data();drawAdmin()},()=>{})}
 function drawAdmin(){const el=$('#acl');if(!el)return;const live=liveList(),mine=getMine();
  const rows=[...live.map(a=>({...a,live:true,mine:mine.find(m=>m.u===a.u)})),...mine.filter(m=>!live.some(a=>a.u===m.u)).map(m=>({...m,live:false,mine:m}))];
  rows.sort((x,y)=>String(y.created||'').localeCompare(String(x.created||''))||String(x.name||x.u).localeCompare(String(y.name||y.u)));
- const status=a=>{if(rt.standalone){if(a.admin)return '<span class="pill on">Verwaltung</span>';return blocked[a.u]?'<span class="pill off">gesperrt</span>':'<span class="pill on">Link aktiv</span>'}
+ const status=a=>{if(rt.standalone){if(a.admin)return '<span class="pill on">Verwaltung</span>';return blocked[a.u]?'<span class="pill off">gesperrt</span>':upl[a.u]?'<span class="pill on">aktiv</span>':'<span class="pill off">nur per Link</span>'}
   if(!a.live)return '<span class="pill off">nicht gespeichert</span>';if(a.active===false)return '<span class="pill off">gesperrt</span>';return logins[a.u]?'<span class="pill on">aktiv</span>':'<span class="pill off">noch nicht angemeldet</span>'};
  el.innerHTML=rows.length?rows.map(a=>`<div class="accrow" data-row="${esc(a.u)}"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.created?' · erstellt '+fdate(a.created):''}${logins[a.u]&&logins[a.u].at?' · zuletzt da '+fdate(logins[a.u].at):''}</small></div>${status(a)}
-  <span class="acts">${a.mine?`<button class="btn sm" data-copy="${esc(a.u)}" type="button">Link und Passwort kopieren</button><button class="btn sm alt" data-show="${esc(a.u)}" type="button">Anzeigen</button>`:''}${rt.standalone&&a.mine?(blocked[a.u]?`<a class="btn sm alt" href="${esc(ghDel(a.u))}" target="_blank" rel="noopener">Auf GitHub entsperren</a>`:`<a class="btn sm alt" href="${esc(ghBlock(a.u))}" target="_blank" rel="noopener">Auf GitHub sperren</a>`):''}
-  ${!rt.standalone&&a.live?`<button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button>`:''}${(a.live&&!rt.standalone)||!a.live?`<button class="btn sm alt" data-del="${esc(a.u)}" type="button">${rt.standalone?'Aus Liste entfernen':'Löschen'}</button>`:''}</span>
+  <span class="acts">${a.mine?`<button class="btn sm" data-copy="${esc(a.u)}" type="button">Link und Passwort kopieren</button><button class="btn sm alt" data-show="${esc(a.u)}" type="button">Anzeigen</button>`:''}${rt.standalone&&a.mine?(ghToken()?`<button class="btn sm alt" data-blk="${esc(a.u)}" type="button">${blocked[a.u]?'Entsperren':'Sperren'}</button>`:(blocked[a.u]?`<a class="btn sm alt" href="${esc(ghDel(a.u))}" target="_blank" rel="noopener">Auf GitHub entsperren</a>`:`<a class="btn sm alt" href="${esc(ghBlock(a.u))}" target="_blank" rel="noopener">Auf GitHub sperren</a>`)):''}
+  ${!rt.standalone&&a.live?`<button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button>`:''}${(a.live&&!rt.standalone)||!a.live?`<button class="btn sm alt" data-del="${esc(a.u)}" type="button">${rt.standalone&&!ghToken()?'Aus Liste entfernen':'Löschen'}</button>`:''}</span>
   <div class="cred" data-cred="${esc(a.u)}" hidden style="flex-basis:100%"></div></div>`).join(''):'<div class="empty">Noch keine Zugänge. Gib oben einen Namen ein.</div>';
- el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const u=b.dataset.copy||b.dataset.show||b.dataset.pw||b.dataset.lock||b.dataset.del;const m=getMine().find(x=>x.u===u);const a=liveList().find(x=>x.u===u);
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const u=b.dataset.copy||b.dataset.show||b.dataset.pw||b.dataset.lock||b.dataset.del||b.dataset.blk;const m=getMine().find(x=>x.u===u);
+  if(b.dataset.blk){try{b.disabled=true;if(blocked[u])await ghDelete('zugaenge/gesperrt/'+u+'.json','Zugang '+u+' entsperren');else await ghPut('zugaenge/gesperrt/'+u+'.json',{gesperrt:today()},'Zugang '+u+' sperren');blocked[u]=!blocked[u];drawAdmin();toast(blocked[u]?'Gesperrt':'Entsperrt')}catch(x){toast(x.message);b.disabled=false}return}const a=liveList().find(x=>x.u===u);
   try{if(b.dataset.copy)return copy(await credText(m));
    if(b.dataset.show){const c=el.querySelector(`[data-cred="${u}"]`);c.textContent=await credText(m);c.hidden=!c.hidden;b.textContent=c.hidden?'Anzeigen':'Ausblenden';return}
    if(b.dataset.pw){const pw=genPw(),salt=uid()+uid();const hash=await hashPw(pw,salt,CONFIG.iterations);const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,salt,hash,it:CONFIG.iterations});
     setMine([...getMine().filter(x=>x.u!==u),{u,name:a.name,pw,created:a.created||today()}]);drawAdmin();toast('Neues Passwort erstellt');return}
    if(b.dataset.lock){const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,active:a.active===false});return}
    if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich?';return}
-    if(!rt.standalone&&a)await rt.db.doc('accounts/'+u).delete();setMine(getMine().filter(x=>x.u!==u));drawAdmin();toast('Gelöscht')}}
+    if(!rt.standalone&&a)await rt.db.doc('accounts/'+u).delete();
+    if(rt.standalone&&ghToken()){await ghDelete('zugaenge/'+u+'.json','Zugang '+u+' löschen');await ghPut('zugaenge/gesperrt/'+u+'.json',{geloescht:today()},'Zugang '+u+' sperren (Einladungslink ungültig)');delete upl[u]}
+    setMine(getMine().filter(x=>x.u!==u));drawAdmin();toast('Gelöscht')}}
   catch(x){toast('Ging nicht: '+(x&&x.message||'Fehler'))}}}
 /* ---------- Suche ---------- */
 function bindSearch(){const q=$('#q'),hits=$('#hits');
@@ -431,10 +447,20 @@ function bindSearch(){const q=$('#q'),hits=$('#hits');
  q.addEventListener('keydown',e=>{if(e.key==='Escape'){hits.hidden=true;q.blur()}if(e.key==='Enter'){const a=hits.querySelector('a');if(a){location.hash=a.getAttribute('href').slice(1);hits.hidden=true;q.value=''}}})}
 
 /* Pages-Version: Zugänge aus js/zugang.js, aus geprüften Einladungslinks oder als Datei zugaenge/<name>.json; Sperren per zugaenge/gesperrt/<name>.json */
-async function isBlocked(u){try{const r=await fetch('zugaenge/gesperrt/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});return r.ok&&/json/.test(r.headers.get('content-type')||'')}catch(e){return false}}
+const GHKEY='lernfix.ghtoken';const ghToken=()=>{try{return localStorage.getItem(GHKEY)||''}catch(e){return ''}};
+const GHAPI=p=>`https://api.github.com/repos/${CONFIG.repo}/contents/${p}`;
+async function ghRaw(path){try{const r=await fetch(GHAPI(path)+'?ref='+CONFIG.branch+'&t='+Date.now(),{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});if(!r.ok)return null;return await r.json()}catch(e){return null}}
+async function ghPut(path,data,msg){const t=ghToken();if(!t)throw new Error('GitHub ist nicht verbunden');const h={Authorization:'Bearer '+t,Accept:'application/vnd.github+json'};
+ let sha;const g=await fetch(GHAPI(path)+'?ref='+CONFIG.branch,{headers:h,cache:'no-store'});if(g.ok)sha=(await g.json()).sha;
+ const r=await fetch(GHAPI(path),{method:'PUT',headers:h,body:JSON.stringify({message:msg,branch:CONFIG.branch,content:btoa(unescape(encodeURIComponent(JSON.stringify(data,null,1)))),...(sha?{sha}:{})})});if(!r.ok)throw new Error('GitHub antwortet '+r.status)}
+async function ghDelete(path,msg){const t=ghToken();if(!t)throw new Error('GitHub ist nicht verbunden');const h={Authorization:'Bearer '+t,Accept:'application/vnd.github+json'};
+ const g=await fetch(GHAPI(path)+'?ref='+CONFIG.branch,{headers:h,cache:'no-store'});if(g.status===404)return;if(!g.ok)throw new Error('GitHub antwortet '+g.status);const {sha}=await g.json();
+ const r=await fetch(GHAPI(path),{method:'DELETE',headers:h,body:JSON.stringify({message:msg,branch:CONFIG.branch,sha})});if(!r.ok)throw new Error('GitHub antwortet '+r.status)}
+async function isBlocked(u){try{const r=await fetch('zugaenge/gesperrt/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});if(r.ok&&/json/.test(r.headers.get('content-type')||''))return true}catch(e){}return !!(await ghRaw('zugaenge/gesperrt/'+encodeURIComponent(u)+'.json'))}
 async function findLocal(u,allowOffline){const a=((window.LF_ACCESS||{}).accounts||[]).find(x=>x.u===u);if(a)return a;
  let acc=getInv()[u]||null;
- if(!acc){try{const r=await fetch('zugaenge/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json();if(j&&j.hash)acc={...j,u}}}catch(e){if(allowOffline)return {offline:true}}}
+ if(!acc){try{const r=await fetch('zugaenge/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});if(r.ok&&/json/.test(r.headers.get('content-type')||'')){const j=await r.json();if(j&&j.hash)acc={...j,u}}}catch(e){if(allowOffline&&!navigator.onLine)return {offline:true}}}
+ if(!acc){const j=await ghRaw('zugaenge/'+encodeURIComponent(u)+'.json');if(j&&j.hash)acc={...j,u}}
  if(acc&&await isBlocked(u))return {...acc,active:false};return acc}
 const ghNew=(path,data,msg)=>`https://github.com/${CONFIG.repo}/new/${CONFIG.branch}?filename=${encodeURIComponent(path)}&value=${encodeURIComponent(JSON.stringify(data,null,1))}&message=${encodeURIComponent(msg)}`;
 const ghBlock=u=>ghNew('zugaenge/gesperrt/'+u+'.json',{gesperrt:today()},'Zugang '+u+' sperren');
@@ -455,6 +481,9 @@ async function boot(){bindSearch();
   let s=getSession();if(inv&&s&&s.u!==inv.u){setSession(null);s=null}
   if(s&&s.u){const a=await findLocal(s.u,true);if(a&&a.offline||a&&a.hash===s.h){rt.account={u:s.u,name:a.name||s.u};rt.owner=!!a.admin;return enter()}setSession(null)}
   loginForm(u=>findLocal(u),(a,pw)=>{rt.owner=!!a.admin;if(a.admin)return unlockSigner(a,pw)});
+  const pf=$('#ginv');pf.hidden=false;$('#ginvb').onclick=async()=>{const v=$('#ginvt').value.trim();const m=v.match(/einladung-([A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)/);const d=m&&await readInvite(m[1]);
+   if(!d){$('#gerr').textContent='Dieser Link passt nicht. Kopier ihn bitte komplett aus der Nachricht.';return}const all=getInv();const {u:iu,...dd}=d;all[iu]=dd;try{localStorage.setItem(IKEY,JSON.stringify(all))}catch(e){}
+   $('#gu').value=d.u;$('#ginvt').value='';pf.open=false;$('#gerr').textContent='';gmsg('Hallo '+(d.name||d.u)+'! Gib jetzt dein Passwort ein.');$('#gp').focus()};
   if(inv){$('#gu').value=inv.u;gmsg('Hallo '+(inv.name||inv.u)+'! Gib das Passwort ein, das du bekommen hast.');$('#gp').focus()}
   else if(location.hash.length>1&&!s)gmsg('Melde dich mit den Zugangsdaten an, die du bekommen hast.');return}
  const wait=(p,ms)=>Promise.race([Promise.resolve(p).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms))]);
@@ -472,7 +501,7 @@ function loginForm(lookup,after){gmsg('Melde dich mit den Zugangsdaten an, die d
  f.onsubmit=async ev=>{ev.preventDefault();const err=$('#gerr');err.textContent='';const btn=f.querySelector('button');btn.disabled=true;
   const u=uname($('#gu').value),pw=$('#gp').value;const a=await lookup(u);
   let ok=false;if(a&&a.active!==false){try{ok=(await hashPw(pw,a.salt,a.it||CONFIG.iterations))===a.hash}catch(x){}}
-  btn.disabled=false;if(!ok){err.textContent=a&&a.active===false?'Dieser Zugang ist gesperrt.':'Benutzername oder Passwort stimmt nicht.';return}
+  btn.disabled=false;if(!ok){err.textContent=a&&a.active===false?'Dieser Zugang ist gesperrt.':!a&&rt.standalone?'Diesen Benutzer kennt die App auf diesem Gerät noch nicht. Öffne einmal deinen Einladungslink oder füge ihn unten ein.':'Benutzername oder Passwort stimmt nicht.';return}
   setSession({u,h:a.hash});rt.account={u,name:a.name||u};if(after)await after(a,pw);enter()}}
 boot();
 }
