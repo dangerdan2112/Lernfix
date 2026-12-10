@@ -87,8 +87,13 @@ const KL=[...Array(13)].map((_,i)=>({k:String(i+1),t:String(i+1),lv:i<4?'grund':
 const klLevel=()=>{const k=KL.find(x=>x.k===klasse);return k?k.lv:''};
 const klName=()=>{const k=KL.find(x=>x.k===klasse);return !k?'':/^\d+$/.test(k.k)?'Klasse '+k.k:LV[k.lv].name};
 const genHtml=()=>SUGG.map((s,i)=>`<button type="button" data-k="g:${i}" aria-pressed="${picked.has('g:'+i)}">${esc(s)}</button>`).join('');
-function subjHtml(){const lv=klLevel();if(!lv)return '<p class="note">Tippe oben auf deine Klasse oder deinen Abschluss, dann erscheinen hier die Fächer zum Ankreuzen.</p>';
- return `<span class="l">Fächer ${esc(klName())}, auch mehrere</span><div class="sugg" id="subj">${subjectsOf(LV[lv]).map(sb=>`<button type="button" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}">${esc(sb.name)}<small>${esc(sb.topics.map(t=>t.t).slice(0,4).join(', '))}${sb.topics.length>4?' …':''}</small></button>`).join('')}</div>`}
+const SG=[['Mathe & Naturwissenschaften',/mathe|physik|chemie|bio|sach/],['Sprachen',/deutsch|englisch/],['Gesellschaft',/gesch/],['Technik',/^tech-|m-technik/],['Recht',/recht/],['Wirtschaft',/^fhr-|m-bwl|m-teil3/],['Ausbildung & Führung',/aevo|fuehrung/]];
+const SI={mathe:['π','#e5484d','#b4232f'],physik:['⚛','#3e7bfa','#2353c4'],chemie:['⚗','#e0a514','#b07c00'],bio:['❦','#2fb36d','#1b8650'],sach:['☀','#20a5a8','#127a7d'],deutsch:['Aa','#8b5cf6','#6233c9'],englisch:['En','#1d9bf0','#1170b6'],gesch:['⌛','#d9622b','#a8431a'],recht:['§','#64748b','#3f4b5c'],statik:['△','#f97316','#c2520a'],festigkeit:['⇕','#ef4444','#b91c1c'],dynamik:['↻','#ec4899','#b8246f'],werkstoff:['⬡','#a16207','#784805'],fertigung:['⚙','#0ea5e9','#0874a6'],me:['⛭','#14b8a6','#0d8577'],elektro:['ϟ','#eab308','#a37b02'],qm:['✓','#22c55e','#15803d'],zeichnen:['✎','#6366f1','#4338ca'],technik:['⚙','#f97316','#c2520a'],aevo:['☺','#10b981','#047857'],fuehrung:['★','#f43f5e','#be123c'],personal:['☺','#ec4899','#b8246f'],beschaffung:['▤','#0ea5e9','#0874a6'],kosten:['€','#f59e0b','#b45309'],rewe:['∑','#6366f1','#4338ca'],absatz:['➚','#e11d48','#9f1239'],vwl:['◍','#14b8a6','#0d8577'],grundlagen:['B','#8b5cf6','#6233c9'],rechtsformen:['§','#475569','#1e293b'],bwl:['€','#f59e0b','#b45309'],teil3:['€','#d97706','#92400e']};
+const sIcon=id=>{const k=Object.keys(SI).find(k=>id.split('-').slice(1).join('-')===k)||Object.keys(SI).find(k=>id.includes(k));return SI[k]||['•','#6366f1','#4338ca']};
+function subjHtml(){const lv=klLevel();if(!lv)return '<p class="note sbhint">Wähle oben deine Klasse oder deinen Abschluss, dann erscheinen hier deine Fächer zum Ankreuzen.</p>';
+ const subs=subjectsOf(LV[lv]);const used=new Set();
+ return SG.map(([g,re])=>{const list=subs.filter(sb=>!used.has(sb.id)&&re.test(sb.id));list.forEach(sb=>used.add(sb.id));return [g,list]}).concat([['Mehr',subs.filter(sb=>!used.has(sb.id))]]).filter(x=>x[1].length)
+  .map(([g,list])=>`<h3 class="sbg">${esc(g)}</h3><div class="stiles">${list.map((sb,i)=>{const [ic,c1,c2]=sIcon(sb.id);return `<button type="button" class="st${list.length%2&&i===0?' wide':''}" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}" style="--c1:${c1};--c2:${c2}"><span class="ic">${ic}</span><b>${esc(sb.name.replace(/^Technische Mechanik: /,'TM '))}</b></button>`}).join('')}</div>`).join('')}
 const klSum=()=>{const n=[...picked].filter(k=>k.startsWith('s:')).length;return klasse?esc(klName())+(n?` · ${n} ${n===1?'Fach':'Fächer'} angekreuzt`:''):'Noch nichts gewählt'};
 const SUGG=['Klasse 3: Einmaleins und schriftliches Rechnen','Mathe Klasse 8: lineare Funktionen und Gleichungen','Abitur Mathe: Ableitungen, Kurvendiskussion, Integrale','FHR Wirtschaft: Beschaffung mit ABC-Analyse und optimaler Bestellmenge','FHR Wirtschaft: Personalwirtschaft und Arbeitsrecht','Techniker: Statik mit Auflagerkräften und Fachwerken','Techniker: Festigkeitslehre mit Biegung, Torsion und Knickung','Meister: AEVO Handlungsfeld 3, Ausbildung durchführen','Meister: Arbeitsschutz und Instandhaltung'];
 function ring(pct,big,small,c){const r=28,C=2*Math.PI*r;return `<span class="ring" style="--c:${c}"><svg viewBox="0 0 66 66"><circle class="bg" cx="33" cy="33" r="${r}"/><circle class="fg" cx="33" cy="33" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}"/></svg><b>${big}<small>${small}</small></b></span>`}
@@ -106,9 +111,8 @@ function vHome(){
    <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich ein, was drankommt, z. B. Biegung und Torsion von Wellen"></textarea>
     <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
    <div><span class="l">Vorschläge zum Ankreuzen, auch mehrere</span><div class="sugg chips" id="sugg">${genHtml()}</div></div>
-   <details class="klbox" id="klbox"${klasse?' open':''}><summary><span><b>Klasse oder Abschluss</b><small id="klsum">${klSum()}</small></span><i aria-hidden="true"></i></summary>
-    <div class="klin"><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div>
-    <div id="subjw">${subjHtml()}</div></div></details>
+   <div><span class="l">Klasse oder Abschluss</span><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div></div>
+   <div id="subjw">${subjHtml()}</div>
    <div class="row">
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
    </div>
@@ -136,10 +140,10 @@ function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
  try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
  kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
- const tog=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k));$('#klsum').innerHTML=klSum()};
+ const tog=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k));const ks=$('#klsum');if(ks)ks.innerHTML=klSum()};
  $('#sugg').addEventListener('click',tog);$('#subjw').addEventListener('click',tog);
  $('#klg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;klasse=klasse===b.dataset.kl?'':b.dataset.kl;for(const x of $('#klg').children)x.setAttribute('aria-pressed',x.dataset.kl===klasse);
-  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml();$('#klsum').innerHTML=klSum()});
+  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml()});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
  $('#uplab').hidden=!rt.sample;
