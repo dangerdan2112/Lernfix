@@ -494,7 +494,7 @@ async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
  $('#adminlink').hidden=!rt.owner;$('#logout').hidden=!rt.account;
  $('#logout').onclick=()=>{setSession(null);location.reload()}}
 async function boot(){bindSearch();
- if(!rt.claude){rt.standalone=true;if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+ if(!rt.claude){rt.standalone=true;if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{r.update();document.addEventListener('visibilitychange',()=>{if(!document.hidden)r.update()})}).catch(()=>{});if(navigator.serviceWorker.controller){let rl=0;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!rl){rl=1;location.reload()}})}
   const list=((window.LF_ACCESS||{}).accounts||[]);if(!list.length)return enter();
   let inv=null;if(location.hash.startsWith('#einladung-')){inv=await readInvite(location.hash.slice(11));history.replaceState(null,'',location.pathname+location.search+'#start');
    if(inv){const all=getInv();const {u:iu,...d}=inv;all[iu]=d;try{localStorage.setItem(IKEY,JSON.stringify(all))}catch(e){}}}
