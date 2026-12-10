@@ -15,7 +15,7 @@ Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den übliche
 Die App ist eine statische Web-App ohne Build-Schritt.
 
 - **Als installierbare App (GitHub Pages):** Repo → Settings → Pages → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`. Danach ist Lernfix unter `https://dangerdan2112.github.io/Lernfix/` erreichbar. Auf dem Handy: Link öffnen, anmelden, dann im Browser-Menü „Zum Startbildschirm hinzufügen“ (iPhone: Teilen-Symbol in Safari). Die App funktioniert danach auch offline.
-- **Zugänge für die Pages-Version:** In der App unter „Verwaltung“ Namen (optional Benutzername und Passwort, mind. 4 Zeichen) eingeben und „Link erstellen“. Dann „Auf GitHub freischalten“: GitHub öffnet die neue Datei `zugaenge/<name>.json` schon ausgefüllt, nur noch „Commit changes“. Sperren = Datei löschen. Der Verwalter-Zugang steht in `js/zugang.js`. Gespeichert wird nur ein Hash; kurze Passwörter sind in einem öffentlichen Repo aber leicht zu erraten.
+- **Zugänge für die Pages-Version:** In der App unter „Verwaltung“ Namen (optional Benutzername und Passwort, mind. 4 Zeichen) eingeben und „Link erstellen“. Der kopierte Einladungslink enthält den Zugang selbst, signiert mit dem Schlüssel des Verwalters (ECDSA P-256; der private Schlüssel liegt nur verschlüsselt mit dem Verwalter-Passwort in `js/zugang.js`). Wer Link und Passwort hat, ist sofort drin. Sperren: „Auf GitHub sperren“ legt `zugaenge/gesperrt/<name>.json` an. Kurze Passwörter sind in einem öffentlichen Repo leicht zu erraten.
 - **Mit KI:** Die Claude-Version unter https://claude.ai/artifact/1bLTVDGkBkxsEnkdmP5yP5 hat zusätzlich KI-Tutor, KI-Probeklausuren und Uploads (Empfänger brauchen ein claude.ai-Konto).
 - **Lokal:** `index.html` im Browser öffnen.
 

@@ -351,25 +351,42 @@ const setSession=v=>{try{v?localStorage.setItem('lernfix.session',JSON.stringify
 async function getAcc(u){try{const s=await rt.db.doc('accounts/'+u).get();return s.exists?s.data():null}catch(e){return null}}
 
 /* ---------- Verwaltung ---------- */
-/* Zugangsdaten bleiben nur auf dem Gerät des Verwalters (localStorage), damit er sie später kopieren kann. */
-const CKEY='lernfix.admin.zugaenge';
+/* Zugangsdaten bleiben nur auf dem Gerät des Verwalters (localStorage), damit er sie später kopieren kann.
+   Pages-Version: Einladungslinks tragen den Zugang selbst (Name, Salt, Hash) mit ECDSA-Signatur des Verwalters. */
+const CKEY='lernfix.admin.zugaenge',SKEY='lernfix.signer';
 const getMine=()=>{try{return JSON.parse(localStorage.getItem(CKEY)||'[]')}catch(e){return []}};
 const setMine=v=>{try{localStorage.setItem(CKEY,JSON.stringify(v))}catch(e){}};
 const appUrl=()=>rt.standalone?location.href.split('#')[0]:CONFIG.url;
-const credText=m=>`Lernfix: ${appUrl()}\nBenutzername: ${m.u}\nPasswort: ${m.pw}`;
+const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64u=str=>Uint8Array.from(atob(str.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((str.length+3)%4)),c=>c.charCodeAt(0));
+const ES={name:'ECDSA',namedCurve:'P-256'},SIG={name:'ECDSA',hash:'SHA-256'};
+async function unlockSigner(a,pw){if(!a||!a.sk)return;try{const base=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveKey']);
+ const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt:enc.encode(a.ks),iterations:a.it||CONFIG.iterations,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
+ const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:Uint8Array.from(atob(a.iv),c=>c.charCodeAt(0))},k,Uint8Array.from(atob(a.sk),c=>c.charCodeAt(0)));
+ const key=await crypto.subtle.importKey('pkcs8',raw,ES,true,['sign']);localStorage.setItem(SKEY,JSON.stringify(await crypto.subtle.exportKey('jwk',key)))}catch(e){console.warn('Signierschlüssel',e)}}
+async function signer(){try{const j=JSON.parse(localStorage.getItem(SKEY)||'null');return j?await crypto.subtle.importKey('jwk',j,ES,false,['sign']):null}catch(e){return null}}
+async function inviteLink(m){if(!rt.standalone)return CONFIG.url;const d=mineData(m);const k=await signer();if(!d||!k)return appUrl();
+ const payload=b64u(enc.encode(JSON.stringify({u:m.u,...d})));const sig=b64u(await crypto.subtle.sign(SIG,k,enc.encode(payload)));return appUrl()+'#einladung-'+payload+'.'+sig}
+async function readInvite(h){try{const [p,sg]=h.split('.');const pub=(window.LF_ACCESS||{}).pub;if(!pub||!p||!sg)return null;
+ const key=await crypto.subtle.importKey('jwk',pub,ES,false,['verify']);if(!await crypto.subtle.verify(SIG,key,unb64u(sg),enc.encode(p)))return null;
+ const d=JSON.parse(new TextDecoder().decode(unb64u(p)));return d&&d.u&&d.hash?d:null}catch(e){return null}}
+const IKEY='lernfix.einladungen';
+const getInv=()=>{try{return JSON.parse(localStorage.getItem(IKEY)||'{}')}catch(e){return {}}};
+const credText=async m=>`Lernfix: ${await inviteLink(m)}\nBenutzername: ${m.u}\nPasswort: ${m.pw}`;
 let accUnsub=null,logUnsub=null,logins={},accs=[];
-const fileOk={};
-const liveList=()=>rt.standalone?[...((window.LF_ACCESS||{}).accounts||[]),...getMine().filter(m=>fileOk[m.u]).map(m=>({u:m.u,name:m.name,created:m.created}))]:accs;
+const blocked={};
+const liveList=()=>rt.standalone?((window.LF_ACCESS||{}).accounts||[]):accs;
 const mineData=m=>m.data||(m.line?(()=>{try{const j=JSON.parse(m.line.trim().replace(/,$/,''));const {u,...d}=j;return d}catch(e){return null}})():null);
-async function checkFiles(){if(!rt.standalone)return;let ch=false;for(const m of getMine()){if(fileOk[m.u])continue;const a=await findLocal(m.u);const ok=!!(a&&a.hash&&!a.offline);if(ok!==!!fileOk[m.u]){fileOk[m.u]=ok;ch=true}}if(ch)drawAdmin()}
+async function checkBlocked(){if(!rt.standalone)return;let ch=false;for(const m of getMine()){const v=await isBlocked(m.u);if(v!==!!blocked[m.u]){blocked[m.u]=v;ch=true}}if(ch)drawAdmin()}
 function vAdmin(){document.title='Lernfix · Verwaltung';
  view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Name eingeben, Link erstellen. Der Zugang steht dann unten in der Liste, dort kopierst du Link und Passwort.</p></div></div>
- <div class="card"><form id="af" class="form2"><div><label class="l" for="an">Name der Person</label><input id="an" required placeholder="z. B. Lena Schmidt" autocomplete="off"></div>
+ <div class="card"><div id="nosig"></div><form id="af" class="form2"><div><label class="l" for="an">Name der Person</label><input id="an" required placeholder="z. B. Lena Schmidt" autocomplete="off"></div>
  <div><label class="l" for="au">Benutzername</label><input id="au" placeholder="automatisch" autocomplete="off" autocapitalize="none"></div>
  <div><label class="l" for="ap">Passwort</label><input id="ap" placeholder="automatisch" autocomplete="off" autocapitalize="none"></div>
  <div><button class="btn" type="submit" style="width:100%">Link erstellen</button></div></form><p class="err" id="aerr"></p>
- ${rt.standalone?'<p class="note">Nach „Link erstellen“ tippst du in der Liste auf <b>Auf GitHub freischalten</b>. GitHub öffnet sich mit allem schon ausgefüllt, du tippst nur noch auf „Commit changes“. Etwa eine Minute später ist der Eintrag grün und die Person kommt rein. Benutzername und Passwort kannst du selbst festlegen (mindestens 4 Zeichen) oder leer lassen.</p>':'<p class="note">Grün heißt: Die Person hat sich schon angemeldet. Teile den Link über „Teilen“ auf claude.ai. Eingeladene brauchen ein kostenloses claude.ai-Konto.</p>'}</div>
+ ${rt.standalone?'<p class="note">Schick der Person den kopierten Link mit Benutzername und Passwort. Wer den Link öffnet und das Passwort eingibt, ist sofort drin. Benutzername und Passwort kannst du selbst festlegen (mindestens 4 Zeichen) oder leer lassen.</p>':'<p class="note">Grün heißt: Die Person hat sich schon angemeldet. Teile den Link über „Teilen“ auf claude.ai. Eingeladene brauchen ein kostenloses claude.ai-Konto.</p>'}</div>
  <section class="blk"><div class="sh"><h2>Zugänge</h2></div><div class="acc" id="acl">${rt.standalone?'':spinner('Lade Zugänge …')}</div></section>${foot()}`;
+ if(rt.standalone)signer().then(k=>{if(!k){$('#nosig').innerHTML='<div class="banner" style="margin:0 0 14px">Damit Einladungslinks funktionieren, melde dich bitte einmal ab und mit deinem Passwort wieder an.</div>'}});
  $('#af').onsubmit=async ev=>{ev.preventDefault();const err=$('#aerr');err.textContent='';const name=$('#an').value.trim().slice(0,60);if(!name)return;
   const btn=ev.target.querySelector('button');btn.disabled=true;
   const taken=new Set([...liveList().map(x=>x.u),...getMine().map(x=>x.u)]);const want=uname($('#au').value);const pw=$('#ap').value.trim()||genPw();
@@ -382,26 +399,26 @@ function vAdmin(){document.title='Lernfix · Verwaltung';
    setMine([...getMine(),{u,name,pw,created:today(),data:{name,salt,hash,it:CONFIG.iterations,created:today()}}]);
    $('#an').value='';$('#au').value='';$('#ap').value='';drawAdmin();toast('Link für '+name+' erstellt');const row=document.querySelector(`[data-row="${u}"]`);if(row)row.scrollIntoView({behavior:'smooth',block:'center'})}
   catch(x){err.textContent='Speichern ging nicht.'}btn.disabled=false};
- if(rt.standalone){drawAdmin();checkFiles();return}
+ if(rt.standalone){drawAdmin();checkBlocked();return}
  if(accUnsub)accUnsub();if(logUnsub)logUnsub();const tm=setTimeout(()=>{const l=$('#acl');if(l&&l.querySelector('.spin'))l.innerHTML='<p class="note">Zugänge konnten nicht geladen werden.</p>'},10000);
  accUnsub=rt.db.collection('accounts').onSnapshot(snap=>{clearTimeout(tm);accs=snap.docs.map(d=>({u:d.id,...d.data()}));drawAdmin()},()=>clearTimeout(tm));
  logUnsub=rt.db.collection('logins').onSnapshot(snap=>{logins={};for(const d of snap.docs)logins[d.id]=d.data();drawAdmin()},()=>{})}
 function drawAdmin(){const el=$('#acl');if(!el)return;const live=liveList(),mine=getMine();
  const rows=[...live.map(a=>({...a,live:true,mine:mine.find(m=>m.u===a.u)})),...mine.filter(m=>!live.some(a=>a.u===m.u)).map(m=>({...m,live:false,mine:m}))];
  rows.sort((x,y)=>String(y.created||'').localeCompare(String(x.created||''))||String(x.name||x.u).localeCompare(String(y.name||y.u)));
- const status=a=>{if(rt.standalone)return a.live?'<span class="pill on">freigeschaltet</span>':'<span class="pill off">noch nicht freigeschaltet</span>';
+ const status=a=>{if(rt.standalone){if(a.admin)return '<span class="pill on">Verwaltung</span>';return blocked[a.u]?'<span class="pill off">gesperrt</span>':'<span class="pill on">Link aktiv</span>'}
   if(!a.live)return '<span class="pill off">nicht gespeichert</span>';if(a.active===false)return '<span class="pill off">gesperrt</span>';return logins[a.u]?'<span class="pill on">aktiv</span>':'<span class="pill off">noch nicht angemeldet</span>'};
- el.innerHTML=rows.length?rows.map(a=>`<div class="accrow" data-row="${esc(a.u)}"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.admin?' · Verwaltung':''}${a.created?' · erstellt '+fdate(a.created):''}${logins[a.u]&&logins[a.u].at?' · zuletzt da '+fdate(logins[a.u].at):''}</small></div>${status(a)}
-  <span class="acts">${a.mine?`<button class="btn sm" data-copy="${esc(a.u)}" type="button">Link und Passwort kopieren</button><button class="btn sm alt" data-show="${esc(a.u)}" type="button">Anzeigen</button>`:''}${rt.standalone&&!a.live&&a.mine&&mineData(a.mine)?`<a class="btn sm col" style="--c:#1fae6a" href="${esc(ghNew(a.u,mineData(a.mine)))}" target="_blank" rel="noopener">Auf GitHub freischalten</a><button class="btn sm alt" data-check="1" type="button">Status prüfen</button>`:''}${rt.standalone&&a.live&&fileOk[a.u]?`<a class="btn sm alt" href="${esc(ghDel(a.u))}" target="_blank" rel="noopener">Auf GitHub sperren</a>`:''}
-  ${!rt.standalone&&a.live?`<button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button>`:''}${(a.live&&!rt.standalone)||!a.live||(rt.standalone&&a.mine)?`<button class="btn sm alt" data-del="${esc(a.u)}" type="button">${rt.standalone?'Aus Liste entfernen':'Löschen'}</button>`:''}</span>
+ el.innerHTML=rows.length?rows.map(a=>`<div class="accrow" data-row="${esc(a.u)}"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.created?' · erstellt '+fdate(a.created):''}${logins[a.u]&&logins[a.u].at?' · zuletzt da '+fdate(logins[a.u].at):''}</small></div>${status(a)}
+  <span class="acts">${a.mine?`<button class="btn sm" data-copy="${esc(a.u)}" type="button">Link und Passwort kopieren</button><button class="btn sm alt" data-show="${esc(a.u)}" type="button">Anzeigen</button>`:''}${rt.standalone&&a.mine?(blocked[a.u]?`<a class="btn sm alt" href="${esc(ghDel(a.u))}" target="_blank" rel="noopener">Auf GitHub entsperren</a>`:`<a class="btn sm alt" href="${esc(ghBlock(a.u))}" target="_blank" rel="noopener">Auf GitHub sperren</a>`):''}
+  ${!rt.standalone&&a.live?`<button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button>`:''}${(a.live&&!rt.standalone)||!a.live?`<button class="btn sm alt" data-del="${esc(a.u)}" type="button">${rt.standalone?'Aus Liste entfernen':'Löschen'}</button>`:''}</span>
   <div class="cred" data-cred="${esc(a.u)}" hidden style="flex-basis:100%"></div></div>`).join(''):'<div class="empty">Noch keine Zugänge. Gib oben einen Namen ein.</div>';
- el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;if(b.dataset.check){b.textContent='Prüfe …';await checkFiles();drawAdmin();return}const u=b.dataset.copy||b.dataset.show||b.dataset.pw||b.dataset.lock||b.dataset.del;const m=getMine().find(x=>x.u===u);const a=liveList().find(x=>x.u===u);
-  try{if(b.dataset.copy)return copy(credText(m));
-   if(b.dataset.show){const c=el.querySelector(`[data-cred="${u}"]`);c.textContent=credText(m);c.hidden=!c.hidden;b.textContent=c.hidden?'Anzeigen':'Ausblenden';return}
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const u=b.dataset.copy||b.dataset.show||b.dataset.pw||b.dataset.lock||b.dataset.del;const m=getMine().find(x=>x.u===u);const a=liveList().find(x=>x.u===u);
+  try{if(b.dataset.copy)return copy(await credText(m));
+   if(b.dataset.show){const c=el.querySelector(`[data-cred="${u}"]`);c.textContent=await credText(m);c.hidden=!c.hidden;b.textContent=c.hidden?'Anzeigen':'Ausblenden';return}
    if(b.dataset.pw){const pw=genPw(),salt=uid()+uid();const hash=await hashPw(pw,salt,CONFIG.iterations);const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,salt,hash,it:CONFIG.iterations});
     setMine([...getMine().filter(x=>x.u!==u),{u,name:a.name,pw,created:a.created||today()}]);drawAdmin();toast('Neues Passwort erstellt');return}
    if(b.dataset.lock){const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,active:a.active===false});return}
-   if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich löschen?';return}
+   if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich?';return}
     if(!rt.standalone&&a)await rt.db.doc('accounts/'+u).delete();setMine(getMine().filter(x=>x.u!==u));drawAdmin();toast('Gelöscht')}}
   catch(x){toast('Ging nicht: '+(x&&x.message||'Fehler'))}}}
 /* ---------- Suche ---------- */
@@ -413,12 +430,15 @@ function bindSearch(){const q=$('#q'),hits=$('#hits');
  document.addEventListener('click',e=>{if(!e.target.closest('.search'))hits.hidden=true});
  q.addEventListener('keydown',e=>{if(e.key==='Escape'){hits.hidden=true;q.blur()}if(e.key==='Enter'){const a=hits.querySelector('a');if(a){location.hash=a.getAttribute('href').slice(1);hits.hidden=true;q.value=''}}})}
 
-/* Pages-Version: Zugänge stehen in js/zugang.js oder als eigene Datei zugaenge/<name>.json im Repo */
+/* Pages-Version: Zugänge aus js/zugang.js, aus geprüften Einladungslinks oder als Datei zugaenge/<name>.json; Sperren per zugaenge/gesperrt/<name>.json */
+async function isBlocked(u){try{const r=await fetch('zugaenge/gesperrt/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});return r.ok&&/json/.test(r.headers.get('content-type')||'')}catch(e){return false}}
 async function findLocal(u,allowOffline){const a=((window.LF_ACCESS||{}).accounts||[]).find(x=>x.u===u);if(a)return a;
- try{const r=await fetch('zugaenge/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)return null;const j=await r.json();return j&&j.hash?{...j,u}:null}
- catch(e){return allowOffline?{offline:true}:null}}
-const ghNew=(u,data)=>`https://github.com/${CONFIG.repo}/new/${CONFIG.branch}?filename=${encodeURIComponent('zugaenge/'+u+'.json')}&value=${encodeURIComponent(JSON.stringify(data,null,1))}&message=${encodeURIComponent('Zugang für '+(data.name||u)+' freischalten')}`;
-const ghDel=u=>`https://github.com/${CONFIG.repo}/delete/${CONFIG.branch}/zugaenge/${encodeURIComponent(u)}.json`;
+ let acc=getInv()[u]||null;
+ if(!acc){try{const r=await fetch('zugaenge/'+encodeURIComponent(u)+'.json?t='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json();if(j&&j.hash)acc={...j,u}}}catch(e){if(allowOffline)return {offline:true}}}
+ if(acc&&await isBlocked(u))return {...acc,active:false};return acc}
+const ghNew=(path,data,msg)=>`https://github.com/${CONFIG.repo}/new/${CONFIG.branch}?filename=${encodeURIComponent(path)}&value=${encodeURIComponent(JSON.stringify(data,null,1))}&message=${encodeURIComponent(msg)}`;
+const ghBlock=u=>ghNew('zugaenge/gesperrt/'+u+'.json',{gesperrt:today()},'Zugang '+u+' sperren');
+const ghDel=u=>`https://github.com/${CONFIG.repo}/delete/${CONFIG.branch}/zugaenge/gesperrt/${encodeURIComponent(u)}.json`;
 /* ---------- Start der App ---------- */
 const gmsg=t=>{$('#gmsg').textContent=t};
 async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
@@ -430,9 +450,13 @@ async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
 async function boot(){bindSearch();
  if(!rt.claude){rt.standalone=true;if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
   const list=((window.LF_ACCESS||{}).accounts||[]);if(!list.length)return enter();
-  const s=getSession();
+  let inv=null;if(location.hash.startsWith('#einladung-')){inv=await readInvite(location.hash.slice(11));history.replaceState(null,'',location.pathname+location.search+'#start');
+   if(inv){const all=getInv();const {u:iu,...d}=inv;all[iu]=d;try{localStorage.setItem(IKEY,JSON.stringify(all))}catch(e){}}}
+  let s=getSession();if(inv&&s&&s.u!==inv.u){setSession(null);s=null}
   if(s&&s.u){const a=await findLocal(s.u,true);if(a&&a.offline||a&&a.hash===s.h){rt.account={u:s.u,name:a.name||s.u};rt.owner=!!a.admin;return enter()}setSession(null)}
-  return loginForm(u=>findLocal(u),a=>{rt.owner=!!a.admin})}
+  loginForm(u=>findLocal(u),(a,pw)=>{rt.owner=!!a.admin;if(a.admin)return unlockSigner(a,pw)});
+  if(inv){$('#gu').value=inv.u;gmsg('Hallo '+(inv.name||inv.u)+'! Gib das Passwort ein, das du bekommen hast.');$('#gp').focus()}
+  else if(location.hash.length>1&&!s)gmsg('Melde dich mit den Zugangsdaten an, die du bekommen hast.');return}
  const wait=(p,ms)=>Promise.race([Promise.resolve(p).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms))]);
  window.claude.use('sample').then(s=>{rt.sample=s;const t=$('#tutor');if(t&&s&&/^#thema-/.test(location.hash))route()}).catch(()=>{});
  window.claude.use('dictation').then(d=>{rt.dict=d;const m=$('#mic');if(m&&d)setupMic(m,$('#kt'))}).catch(()=>{});
@@ -449,6 +473,6 @@ function loginForm(lookup,after){gmsg('Melde dich mit den Zugangsdaten an, die d
   const u=uname($('#gu').value),pw=$('#gp').value;const a=await lookup(u);
   let ok=false;if(a&&a.active!==false){try{ok=(await hashPw(pw,a.salt,a.it||CONFIG.iterations))===a.hash}catch(x){}}
   btn.disabled=false;if(!ok){err.textContent=a&&a.active===false?'Dieser Zugang ist gesperrt.':'Benutzername oder Passwort stimmt nicht.';return}
-  setSession({u,h:a.hash});rt.account={u,name:a.name||u};if(after)after(a);enter()}}
+  setSession({u,h:a.hash});rt.account={u,name:a.name||u};if(after)await after(a,pw);enter()}}
 boot();
 }
