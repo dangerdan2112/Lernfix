@@ -351,72 +351,51 @@ const setSession=v=>{try{v?localStorage.setItem('lernfix.session',JSON.stringify
 async function getAcc(u){try{const s=await rt.db.doc('accounts/'+u).get();return s.exists?s.data():null}catch(e){return null}}
 
 /* ---------- Verwaltung ---------- */
-let accUnsub=null,lastCred='';
-const PKEY='lernfix.admin.neu';
-const getPend=()=>{try{return JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){return []}};
-const setPend=v=>{try{localStorage.setItem(PKEY,JSON.stringify(v))}catch(e){}};
-function vAdminLocal(){document.title='Lernfix · Verwaltung';
- view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Zugänge für diese Lernfix-Version. Freigeschaltet ist ein Zugang, sobald seine Zeile in js/zugang.js im GitHub-Repo steht.</p></div></div>
- <div class="tgrid"><div class="card"><h2>Neuer Zugang</h2>
-  <form class="form2" id="af"><div><label class="l" for="an">Name</label><input id="an" required placeholder="z. B. Lena Schmidt"></div>
-  <div><label class="l" for="au">Benutzername</label><input id="au" required placeholder="lena.schmidt"></div>
-  <div><label class="l" for="ap">Passwort</label><input id="ap" required minlength="8"></div>
-  <div class="acts"><button class="btn sm alt" id="aroll" type="button">Neues Passwort</button><button class="btn" type="submit">Zugang anlegen</button></div></form><p class="err" id="aerr"></p><div id="acred"></div></div>
-  <div class="card"><h2>So schaltest du ihn frei</h2><p>1. Zugang anlegen. Er steht dann unten in der Liste.<br>2. In der Liste auf „Zeile kopieren“ tippen und die Zeile im Repo in <b>js/zugang.js</b> einfügen, oder sie Claude schicken.<br>3. Nach etwa einer Minute steht der Zugang auf Grün. Dann Link, Benutzername und Passwort verschicken.</p><p class="note">Zum Sperren die Zeile der Person aus js/zugang.js löschen. Passwörter stehen nur als Hash in der Datei.</p></div></div>
- <section class="blk"><div class="sh"><h2>Zugänge</h2></div><div class="acc" id="acl"></div></section>${foot()}`;
- const an=$('#an'),au=$('#au'),ap=$('#ap');ap.value=genPw();let touched=false;
- an.oninput=()=>{if(!touched)au.value=uname(an.value)};au.oninput=()=>{touched=true;au.value=uname(au.value)};$('#aroll').onclick=()=>ap.value=genPw();
- if(lastCred)showCred(lastCred);drawLocalAcc();
- $('#af').onsubmit=async ev=>{ev.preventDefault();const err=$('#aerr');err.textContent='';const u=uname(au.value);if(u.length<3){err.textContent='Benutzername zu kurz.';return}
-  const live=((window.LF_ACCESS||{}).accounts||[]);if(live.some(x=>x.u===u)||getPend().some(x=>x.u===u)){err.textContent='Diesen Benutzernamen gibt es schon.';return}
-  const salt=uid()+uid(),pw=ap.value;const hash=await hashPw(pw,salt,CONFIG.iterations);const name=an.value.trim().slice(0,60);
-  const line=`  ${JSON.stringify({u,name,salt,hash,it:CONFIG.iterations})},`;
-  setPend([...getPend(),{u,name,line,created:today()}]);
-  showCred(`Lernfix: ${location.href.split('#')[0]}\nBenutzername: ${u}\nPasswort: ${pw}`);
-  an.value='';au.value='';touched=false;ap.value=genPw();drawLocalAcc();toast('Zugang angelegt')}}
-function drawLocalAcc(){const el=$('#acl');if(!el)return;const live=((window.LF_ACCESS||{}).accounts||[]);
- const pend=getPend().filter(p=>!live.some(a=>a.u===p.u));setPend(pend);
- const rows=[...live.map(a=>({...a,ok:true})),...pend.map(p=>({...p,ok:false}))].sort((x,y)=>String(x.name||x.u).localeCompare(String(y.name||y.u)));
- el.innerHTML=rows.length?rows.map(a=>`<div class="accrow"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.admin?' · Verwaltung':''}${a.created?' · angelegt '+fdate(a.created):''}</small></div>
-  ${a.ok?'<span class="pill on">freigeschaltet</span>':`<span class="pill off">wartet auf Freischaltung</span><button class="btn sm" data-line="${esc(a.u)}" type="button">Zeile kopieren</button><button class="btn sm alt" data-drop="${esc(a.u)}" type="button">Entfernen</button>`}</div>`).join(''):'<div class="empty">Noch keine Zugänge.</div>';
- el.onclick=ev=>{const b=ev.target.closest('button');if(!b)return;const p=getPend().find(x=>x.u===(b.dataset.line||b.dataset.drop));if(!p)return;
-  if(b.dataset.line)copy(p.line);else{setPend(getPend().filter(x=>x.u!==p.u));drawLocalAcc()}}}
-function vAdmin(){if(rt.standalone)return vAdminLocal();document.title='Lernfix · Verwaltung';
- view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Lege Zugänge an. Wer deinen Link öffnet, meldet sich mit Benutzername und Passwort an.</p></div></div>
- <div class="tgrid"><div class="card"><h2>Neuer Zugang</h2>
-  <form class="form2" id="af"><div><label class="l" for="an">Name</label><input id="an" required placeholder="z. B. Lena Schmidt"></div>
-  <div><label class="l" for="au">Benutzername</label><input id="au" required pattern="[a-z0-9.]{3,30}" placeholder="lena.schmidt"></div>
-  <div><label class="l" for="ap">Passwort</label><input id="ap" required minlength="8"></div>
-  <div class="acts"><button class="btn sm alt" id="aroll" type="button">Neues Passwort</button><button class="btn" type="submit">Zugang anlegen</button></div></form>
-  <p class="err" id="aerr"></p><div id="acred"></div></div>
-  <div class="card"><h2>So teilst du Lernfix</h2><p>Teile den Link über „Teilen“ auf claude.ai und schick ihn zusammen mit Benutzername und Passwort. Eingeladene brauchen ein kostenloses claude.ai-Konto, weil Anmeldung, Speicherstand und KI darüber laufen.</p><p class="note">Passwörter werden nur als Hash (PBKDF2) gespeichert, nicht im Klartext. Du siehst ein Passwort genau einmal beim Anlegen. Vergessen? Einfach ein neues vergeben.</p></div></div>
- <section class="blk"><div class="sh"><h2>Zugänge</h2></div><div class="acc" id="acl">${spinner('Lade Zugänge …')}</div></section>${foot()}`;
- const an=$('#an'),au=$('#au'),ap=$('#ap');ap.value=genPw();let touched=false;
- an.oninput=()=>{if(!touched)au.value=uname(an.value)};au.oninput=()=>{touched=true;au.value=uname(au.value)};
- $('#aroll').onclick=()=>ap.value=genPw();
- if(lastCred)showCred(lastCred);
- $('#af').onsubmit=async ev=>{ev.preventDefault();const err=$('#aerr');err.textContent='';const u=uname(au.value);if(u.length<3){err.textContent='Benutzername zu kurz.';return}
-  if(await getAcc(u)){err.textContent='Diesen Benutzernamen gibt es schon.';return}
-  const salt=uid()+uid(),pw=ap.value;try{const hash=await hashPw(pw,salt,CONFIG.iterations);
-   await rt.db.doc('accounts/'+u).set({name:an.value.trim().slice(0,60),salt,hash,it:CONFIG.iterations,active:true,created:today()});
-   showCred(`Lernfix${CONFIG.url?': '+CONFIG.url:''}\nBenutzername: ${u}\nPasswort: ${pw}`);an.value='';au.value='';touched=false;ap.value=genPw();toast('Zugang angelegt')}
-  catch(x){err.textContent='Speichern ging nicht. Bist du als Besitzer angemeldet?'}};
- if(accUnsub)accUnsub();const tm=setTimeout(()=>{const l=$('#acl');if(l&&l.querySelector('.spin'))l.innerHTML='<p class="note">Zugänge konnten nicht geladen werden.</p>'},10000);
- let accs=[];logins={};const redraw=()=>drawAcc(accs);
- accUnsub=rt.db.collection('accounts').onSnapshot(snap=>{clearTimeout(tm);accs=snap.docs.map(d=>({u:d.id,...d.data()}));redraw()},()=>{clearTimeout(tm)});
- if(logUnsub)logUnsub();logUnsub=rt.db.collection('logins').onSnapshot(snap=>{logins={};for(const d of snap.docs)logins[d.id]=d.data();redraw()},()=>{});}
-let logUnsub=null,logins={};
-function showCred(t){lastCred=t;const el=$('#acred');if(!el)return;el.innerHTML=`<div class="cred" id="credt"></div><div class="acts" style="margin-top:10px"><button class="btn sm" id="cc" type="button">Zugangsdaten kopieren</button><button class="btn sm alt" id="cx" type="button">Ausblenden und neuen anlegen</button></div>`;
- $('#credt').textContent=t;$('#cc').onclick=()=>copy(t);$('#cx').onclick=()=>{lastCred='';el.innerHTML='';const n=$('#an');if(n)n.focus()}}
-function drawAcc(list){const el=$('#acl');if(!el)return;list.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
- el.innerHTML=list.length?list.map(a=>`<div class="accrow"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)} · angelegt ${a.created?fdate(a.created):''}${logins[a.u]&&logins[a.u].at?' · zuletzt angemeldet '+fdate(logins[a.u].at):''}</small></div>
-  ${a.active===false?'<span class="pill off">gesperrt</span>':logins[a.u]?'<span class="pill on">aktiv</span>':'<span class="pill off">noch nicht angemeldet</span>'}
-  <button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button><button class="btn sm alt" data-del="${esc(a.u)}" type="button">Löschen</button></div>`).join(''):'<div class="empty">Noch keine Zugänge. Lege oben den ersten an.</div>';
- el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const a=list.find(x=>x.u===(b.dataset.pw||b.dataset.lock||b.dataset.del));if(!a)return;const ref=rt.db.doc('accounts/'+a.u);const {u:_u,...rest}=a;
-  try{if(b.dataset.pw){const pw=genPw(),salt=uid()+uid();const hash=await hashPw(pw,salt,CONFIG.iterations);await ref.set({...rest,salt,hash,it:CONFIG.iterations});showCred(`Lernfix${CONFIG.url?': '+CONFIG.url:''}\nBenutzername: ${a.u}\nNeues Passwort: ${pw}`);window.scrollTo(0,0)}
-   else if(b.dataset.lock){await ref.set({...rest,active:a.active===false})}
-   else if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich löschen?';return}await ref.delete();toast('Zugang gelöscht')}}catch(x){toast('Ging nicht: '+(x&&x.message||'Fehler'))}}}
-
+/* Zugangsdaten bleiben nur auf dem Gerät des Verwalters (localStorage), damit er sie später kopieren kann. */
+const CKEY='lernfix.admin.zugaenge';
+const getMine=()=>{try{return JSON.parse(localStorage.getItem(CKEY)||'[]')}catch(e){return []}};
+const setMine=v=>{try{localStorage.setItem(CKEY,JSON.stringify(v))}catch(e){}};
+const appUrl=()=>rt.standalone?location.href.split('#')[0]:CONFIG.url;
+const credText=m=>`Lernfix: ${appUrl()}\nBenutzername: ${m.u}\nPasswort: ${m.pw}`;
+let accUnsub=null,logUnsub=null,logins={},accs=[];
+const liveList=()=>rt.standalone?((window.LF_ACCESS||{}).accounts||[]):accs;
+function vAdmin(){document.title='Lernfix · Verwaltung';
+ view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Name eingeben, Link erstellen. Der Zugang steht dann unten in der Liste, dort kopierst du Link und Passwort.</p></div></div>
+ <div class="card"><form id="af" style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div style="flex:1;min-width:200px"><label class="l" for="an">Name der Person</label><input id="an" required placeholder="z. B. Lena Schmidt" style="width:100%" autocomplete="off"></div><button class="btn" type="submit">Link erstellen</button></form><p class="err" id="aerr"></p>
+ ${rt.standalone?'<p class="note">Rot heißt: Die Zeile steht noch nicht in js/zugang.js im Repo. Tippe auf „Zeile kopieren“ und füge sie dort ein oder schick sie Claude. Danach wird der Eintrag grün. Zum Sperren die Zeile wieder löschen.</p>':'<p class="note">Grün heißt: Die Person hat sich schon angemeldet. Teile den Link über „Teilen“ auf claude.ai. Eingeladene brauchen ein kostenloses claude.ai-Konto.</p>'}</div>
+ <section class="blk"><div class="sh"><h2>Zugänge</h2></div><div class="acc" id="acl">${rt.standalone?'':spinner('Lade Zugänge …')}</div></section>${foot()}`;
+ $('#af').onsubmit=async ev=>{ev.preventDefault();const err=$('#aerr');err.textContent='';const name=$('#an').value.trim().slice(0,60);if(!name)return;
+  const btn=ev.target.querySelector('button');btn.disabled=true;
+  const taken=new Set([...liveList().map(x=>x.u),...getMine().map(x=>x.u)]);let base=uname(name)||'gast';if(base.length<3)base+='.lf';let u=base,i=2;while(taken.has(u))u=base+(i++);
+  const pw=genPw(),salt=uid()+uid();
+  try{const hash=await hashPw(pw,salt,CONFIG.iterations);const acc={name,salt,hash,it:CONFIG.iterations,active:true,created:today()};
+   if(!rt.standalone)await rt.db.doc('accounts/'+u).set(acc);
+   setMine([...getMine(),{u,name,pw,created:today(),line:`  ${JSON.stringify({u,name,salt,hash,it:CONFIG.iterations})},`}]);
+   $('#an').value='';drawAdmin();toast('Link für '+name+' erstellt');const row=document.querySelector(`[data-row="${u}"]`);if(row)row.scrollIntoView({behavior:'smooth',block:'center'})}
+  catch(x){err.textContent='Speichern ging nicht.'}btn.disabled=false};
+ if(rt.standalone){drawAdmin();return}
+ if(accUnsub)accUnsub();if(logUnsub)logUnsub();const tm=setTimeout(()=>{const l=$('#acl');if(l&&l.querySelector('.spin'))l.innerHTML='<p class="note">Zugänge konnten nicht geladen werden.</p>'},10000);
+ accUnsub=rt.db.collection('accounts').onSnapshot(snap=>{clearTimeout(tm);accs=snap.docs.map(d=>({u:d.id,...d.data()}));drawAdmin()},()=>clearTimeout(tm));
+ logUnsub=rt.db.collection('logins').onSnapshot(snap=>{logins={};for(const d of snap.docs)logins[d.id]=d.data();drawAdmin()},()=>{})}
+function drawAdmin(){const el=$('#acl');if(!el)return;const live=liveList(),mine=getMine();
+ const rows=[...live.map(a=>({...a,live:true,mine:mine.find(m=>m.u===a.u)})),...mine.filter(m=>!live.some(a=>a.u===m.u)).map(m=>({...m,live:false,mine:m}))];
+ rows.sort((x,y)=>String(y.created||'').localeCompare(String(x.created||''))||String(x.name||x.u).localeCompare(String(y.name||y.u)));
+ const status=a=>{if(rt.standalone)return a.live?'<span class="pill on">freigeschaltet</span>':'<span class="pill off">wartet auf Freischaltung</span>';
+  if(!a.live)return '<span class="pill off">nicht gespeichert</span>';if(a.active===false)return '<span class="pill off">gesperrt</span>';return logins[a.u]?'<span class="pill on">aktiv</span>':'<span class="pill off">noch nicht angemeldet</span>'};
+ el.innerHTML=rows.length?rows.map(a=>`<div class="accrow" data-row="${esc(a.u)}"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.admin?' · Verwaltung':''}${a.created?' · erstellt '+fdate(a.created):''}${logins[a.u]&&logins[a.u].at?' · zuletzt da '+fdate(logins[a.u].at):''}</small></div>${status(a)}
+  <span class="acts">${a.mine?`<button class="btn sm" data-copy="${esc(a.u)}" type="button">Link und Passwort kopieren</button><button class="btn sm alt" data-show="${esc(a.u)}" type="button">Anzeigen</button>`:''}${rt.standalone&&!a.live?`<button class="btn sm alt" data-line="${esc(a.u)}" type="button">Zeile kopieren</button>`:''}
+  ${!rt.standalone&&a.live?`<button class="btn sm alt" data-pw="${esc(a.u)}" type="button">Neues Passwort</button><button class="btn sm alt" data-lock="${esc(a.u)}" type="button">${a.active===false?'Freigeben':'Sperren'}</button>`:''}${(a.live&&!rt.standalone)||!a.live?`<button class="btn sm alt" data-del="${esc(a.u)}" type="button">Löschen</button>`:''}</span>
+  <div class="cred" data-cred="${esc(a.u)}" hidden style="flex-basis:100%"></div></div>`).join(''):'<div class="empty">Noch keine Zugänge. Gib oben einen Namen ein.</div>';
+ el.onclick=async ev=>{const b=ev.target.closest('button');if(!b)return;const u=b.dataset.copy||b.dataset.show||b.dataset.line||b.dataset.pw||b.dataset.lock||b.dataset.del;const m=getMine().find(x=>x.u===u);const a=liveList().find(x=>x.u===u);
+  try{if(b.dataset.copy)return copy(credText(m));
+   if(b.dataset.show){const c=el.querySelector(`[data-cred="${u}"]`);c.textContent=credText(m);c.hidden=!c.hidden;b.textContent=c.hidden?'Anzeigen':'Ausblenden';return}
+   if(b.dataset.line)return copy(m.line);
+   if(b.dataset.pw){const pw=genPw(),salt=uid()+uid();const hash=await hashPw(pw,salt,CONFIG.iterations);const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,salt,hash,it:CONFIG.iterations});
+    setMine([...getMine().filter(x=>x.u!==u),{u,name:a.name,pw,created:a.created||today(),line:''}]);drawAdmin();toast('Neues Passwort erstellt');return}
+   if(b.dataset.lock){const {u:_u,...rest}=a;await rt.db.doc('accounts/'+u).set({...rest,active:a.active===false});return}
+   if(b.dataset.del){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Wirklich löschen?';return}
+    if(!rt.standalone&&a)await rt.db.doc('accounts/'+u).delete();setMine(getMine().filter(x=>x.u!==u));drawAdmin();toast('Gelöscht')}}
+  catch(x){toast('Ging nicht: '+(x&&x.message||'Fehler'))}}}
 /* ---------- Suche ---------- */
 function bindSearch(){const q=$('#q'),hits=$('#hits');
  q.addEventListener('input',()=>{const v=q.value.trim();if(v.length<2){hits.hidden=true;return}const n=norm(v);
