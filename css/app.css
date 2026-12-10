@@ -182,3 +182,6 @@ footer{color:var(--mut);font-size:14px;padding:28px 0 60px;border-top:1px solid 
 .steps{margin:0;padding:0;list-style:none;display:grid;gap:10px;counter-reset:s}
 .steps li{background:var(--bg);border-radius:18px;padding:12px 14px 12px 50px;position:relative;font-size:15px}
 .steps li::before{counter-increment:s;content:counter(s);position:absolute;left:12px;top:11px;width:26px;height:26px;border-radius:9px;background:var(--rain);color:#fff;font:800 14px/26px Outfit,sans-serif;text-align:center}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:800;white-space:nowrap}
+.pill::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor}
+.pill.on{background:var(--okbg);color:var(--ok)}.pill.off{background:var(--badbg);color:var(--bad)}
