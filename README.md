@@ -14,7 +14,7 @@ Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den übliche
 
 Die App ist eine statische Web-App ohne Build-Schritt.
 
-- **Als installierbare App (GitHub Pages):** Repo → Settings → Pages → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`. Danach ist Lernfix unter `https://dangerdan2112.github.io/lernfix/` erreichbar. Auf dem Handy: Link öffnen, anmelden, dann im Browser-Menü „Zum Startbildschirm hinzufügen“ (iPhone: Teilen-Symbol in Safari). Die App funktioniert danach auch offline.
+- **Als installierbare App (GitHub Pages):** Repo → Settings → Pages → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`. Danach ist Lernfix unter `https://dangerdan2112.github.io/Lernfix/` erreichbar. Auf dem Handy: Link öffnen, anmelden, dann im Browser-Menü „Zum Startbildschirm hinzufügen“ (iPhone: Teilen-Symbol in Safari). Die App funktioniert danach auch offline.
 - **Zugänge für die Pages-Version** stehen als Hash in `js/zugang.js`. Neue Zeilen erzeugt die Verwaltung in der App; Zeile einfügen = Zugang frei, Zeile löschen = gesperrt. Das ist ein einfacher Zugangsschutz ohne Server, kein Hochsicherheitsschutz.
 - **Mit KI:** Die Claude-Version unter https://claude.ai/artifact/1bLTVDGkBkxsEnkdmP5yP5 hat zusätzlich KI-Tutor, KI-Probeklausuren und Uploads (Empfänger brauchen ein claude.ai-Konto).
 - **Lokal:** `index.html` im Browser öffnen.
