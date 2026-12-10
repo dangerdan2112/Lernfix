@@ -122,7 +122,7 @@ function vHome(){
  ${foot()}`;
  bindAsk();
 }
-const foot=()=>`<footer>Lernfix · Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den üblichen Themen der Lehr- und Rahmenpläne der Länder orientiert. Hochgeladene Unterlagen werden nur für den einen Plan gelesen und nicht gespeichert.</footer>`;
+const foot=()=>`<footer>${rt.account?`<button class="chip" type="button" onclick="localStorage.removeItem('lernfix.session');location.reload()">Abmelden (${esc(rt.account.u)})</button><br><br>`:''}Lernfix · Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den üblichen Themen der Lehr- und Rahmenpläne der Länder orientiert. Hochgeladene Unterlagen werden nur für den einen Plan gelesen und nicht gespeichert.</footer>`;
 
 function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
@@ -352,7 +352,22 @@ async function getAcc(u){try{const s=await rt.db.doc('accounts/'+u).get();return
 
 /* ---------- Verwaltung ---------- */
 let accUnsub=null,lastCred='';
-function vAdmin(){document.title='Lernfix · Verwaltung';
+function vAdminLocal(){document.title='Lernfix · Verwaltung';const list=((window.LF_ACCESS||{}).accounts||[]);
+ view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Zugänge für diese Lernfix-Version. Sie stehen in der Datei js/zugang.js im GitHub-Repo.</p></div></div>
+ <div class="tgrid"><div class="card"><h2>Neuer Zugang</h2>
+  <form class="form2" id="af"><div><label class="l" for="an">Name</label><input id="an" required placeholder="z. B. Lena Schmidt"></div>
+  <div><label class="l" for="au">Benutzername</label><input id="au" required placeholder="lena.schmidt"></div>
+  <div><label class="l" for="ap">Passwort</label><input id="ap" required minlength="8"></div>
+  <div class="acts"><button class="btn sm alt" id="aroll" type="button">Neues Passwort</button><button class="btn" type="submit">Zugang erzeugen</button></div></form><div id="acred"></div></div>
+  <div class="card"><h2>So schaltest du ihn frei</h2><p>1. Kopiere die erzeugte Zeile.<br>2. Öffne im Repo die Datei <b>js/zugang.js</b>, tippe auf den Stift und füge die Zeile in die Liste ein. Oder schick sie Claude.<br>3. Nach etwa einer Minute ist der Zugang aktiv. Schick dann Link, Benutzername und Passwort.</p><p class="note">Zum Sperren die Zeile der Person wieder löschen. Passwörter stehen nur als Hash in der Datei.</p></div></div>
+ <section class="blk"><div class="sh"><h2>Zugänge (${list.length})</h2></div><div class="acc">${list.map(a=>`<div class="accrow"><div class="who"><b>${esc(a.name||a.u)}</b><small>${esc(a.u)}${a.admin?' · Verwaltung':''}</small></div></div>`).join('')}</div></section>${foot()}`;
+ const an=$('#an'),au=$('#au'),ap=$('#ap');ap.value=genPw();let touched=false;
+ an.oninput=()=>{if(!touched)au.value=uname(an.value)};au.oninput=()=>{touched=true;au.value=uname(au.value)};$('#aroll').onclick=()=>ap.value=genPw();
+ $('#af').onsubmit=async ev=>{ev.preventDefault();const u=uname(au.value);if(u.length<3){toast('Benutzername zu kurz');return}const salt=uid()+uid(),pw=ap.value;const hash=await hashPw(pw,salt,CONFIG.iterations);
+  const line=`  ${JSON.stringify({u,name:an.value.trim().slice(0,60),salt,hash,it:CONFIG.iterations})},`;const cred=`Lernfix: ${location.href.split('#')[0]}\nBenutzername: ${u}\nPasswort: ${pw}`;
+  const el=$('#acred');el.innerHTML=`<p class="l" style="margin-top:14px">Zeile für js/zugang.js</p><div class="cred" id="cl"></div><div class="acts" style="margin-top:8px"><button class="btn sm" id="c1" type="button">Zeile kopieren</button></div><p class="l" style="margin-top:14px">Zugangsdaten zum Verschicken</p><div class="cred" id="cd"></div><div class="acts" style="margin-top:8px"><button class="btn sm" id="c2" type="button">Zugangsdaten kopieren</button></div>`;
+  $('#cl').textContent=line;$('#cd').textContent=cred;$('#c1').onclick=()=>copy(line);$('#c2').onclick=()=>copy(cred)}}
+function vAdmin(){if(rt.standalone)return vAdminLocal();document.title='Lernfix · Verwaltung';
  view.innerHTML=`<div class="head" style="--c:#121527"><div><a class="crumb" href="#start">Start</a><h1>Verwaltung</h1><p>Lege Zugänge an. Wer deinen Link öffnet, meldet sich mit Benutzername und Passwort an.</p></div></div>
  <div class="tgrid"><div class="card"><h2>Neuer Zugang</h2>
   <form class="form2" id="af"><div><label class="l" for="an">Name</label><input id="an" required placeholder="z. B. Lena Schmidt"></div>
@@ -402,7 +417,11 @@ async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
  $('#adminlink').hidden=!rt.owner;$('#logout').hidden=!rt.account;
  $('#logout').onclick=()=>{setSession(null);location.reload()}}
 async function boot(){bindSearch();
- if(!rt.claude){rt.standalone=true;return enter()}
+ if(!rt.claude){rt.standalone=true;if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+  const list=((window.LF_ACCESS||{}).accounts||[]);if(!list.length)return enter();
+  const find=u=>list.find(a=>a.u===u);const s=getSession();
+  if(s&&s.u){const a=find(s.u);if(a&&a.hash===s.h){rt.account={u:a.u,name:a.name||a.u};rt.owner=!!a.admin;return enter()}setSession(null)}
+  return loginForm(async u=>find(u),a=>{rt.owner=!!a.admin})}
  const wait=(p,ms)=>Promise.race([Promise.resolve(p).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms))]);
  window.claude.use('sample').then(s=>{rt.sample=s;const t=$('#tutor');if(t&&s&&/^#thema-/.test(location.hash))route()}).catch(()=>{});
  window.claude.use('dictation').then(d=>{rt.dict=d;const m=$('#mic');if(m&&d)setupMic(m,$('#kt'))}).catch(()=>{});
@@ -412,11 +431,12 @@ async function boot(){bindSearch();
  if(rt.owner)return enter();
  if(!rt.db){gmsg('Bitte melde dich bei claude.ai an und öffne den Link danach erneut. Lernfix prüft deinen Zugang über dein claude.ai-Konto.');return}
  const s=getSession();if(s&&s.u){const a=await getAcc(s.u);if(a&&a.active!==false&&a.hash===s.h){rt.account={u:s.u,name:a.name||s.u};return enter()}setSession(null)}
- gmsg('Melde dich mit den Zugangsdaten an, die du bekommen hast.');const f=$('#gform');f.hidden=false;$('#gu').focus();
+ loginForm(getAcc)}
+function loginForm(lookup,after){gmsg('Melde dich mit den Zugangsdaten an, die du bekommen hast.');const f=$('#gform');f.hidden=false;$('#gu').focus();
  f.onsubmit=async ev=>{ev.preventDefault();const err=$('#gerr');err.textContent='';const btn=f.querySelector('button');btn.disabled=true;
-  const u=uname($('#gu').value),pw=$('#gp').value;const a=await getAcc(u);
+  const u=uname($('#gu').value),pw=$('#gp').value;const a=await lookup(u);
   let ok=false;if(a&&a.active!==false){try{ok=(await hashPw(pw,a.salt,a.it||CONFIG.iterations))===a.hash}catch(x){}}
   btn.disabled=false;if(!ok){err.textContent=a&&a.active===false?'Dieser Zugang ist gesperrt.':'Benutzername oder Passwort stimmt nicht.';return}
-  setSession({u,h:a.hash});rt.account={u,name:a.name||u};enter()}}
+  setSession({u,h:a.hash});rt.account={u,name:a.name||u};if(after)after(a);enter()}}
 boot();
 }

@@ -14,8 +14,12 @@ Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den übliche
 
 Die App ist eine statische Web-App ohne Build-Schritt.
 
-- **Mit allen Funktionen** läuft sie als Claude-Artefakt: https://claude.ai/artifact/1bLTVDGkBkxsEnkdmP5yP5 (KI, Spracheingabe, Zugänge und Speicherstand laufen dort über claude.ai).
-- **Lokal:** `index.html` im Browser öffnen. Dann ohne KI und ohne Zugangsschutz; Lernplan, Übungen und Probeklausuren kommen aus dem eingebauten Stoff, der Fortschritt bleibt im Browser.
+- **Als installierbare App (GitHub Pages):** Repo → Settings → Pages → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`. Danach ist Lernfix unter `https://dangerdan2112.github.io/lernfix/` erreichbar. Auf dem Handy: Link öffnen, anmelden, dann im Browser-Menü „Zum Startbildschirm hinzufügen“ (iPhone: Teilen-Symbol in Safari). Die App funktioniert danach auch offline.
+- **Zugänge für die Pages-Version** stehen als Hash in `js/zugang.js`. Neue Zeilen erzeugt die Verwaltung in der App; Zeile einfügen = Zugang frei, Zeile löschen = gesperrt. Das ist ein einfacher Zugangsschutz ohne Server, kein Hochsicherheitsschutz.
+- **Mit KI:** Die Claude-Version unter https://claude.ai/artifact/1bLTVDGkBkxsEnkdmP5yP5 hat zusätzlich KI-Tutor, KI-Probeklausuren und Uploads (Empfänger brauchen ein claude.ai-Konto).
+- **Lokal:** `index.html` im Browser öffnen.
+
+Nach Änderungen an Dateien in `sw.js` die `VERSION` erhöhen, damit installierte Apps das Update laden.
 
 ## Aufbau
 
@@ -27,5 +31,7 @@ Die App ist eine statische Web-App ohne Build-Schritt.
 | `js/data-beruf.js` | Stoff FHR Wirtschaft, Techniker, Meister |
 | `js/gen.js` | Aufgaben-Generatoren mit Lösungsweg |
 | `js/app.js` | App-Logik: Planer, Probeklausuren, Verwaltung |
+| `js/zugang.js` | Zugänge der Pages-Version (Hashes) |
+| `manifest.webmanifest`, `sw.js`, `icons/` | Installierbare App und Offline-Modus |
 
 Neues Thema hinzufügen: in `data-*.js` eine Zeile `T(id, Titel, Beschreibung, [Kernwissen], [[Frage, Antwort, [falsche Optionen]]], Generator)` ergänzen.
