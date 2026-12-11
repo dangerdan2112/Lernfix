@@ -233,3 +233,15 @@ footer{color:var(--mut);font-size:14px;padding:28px 0 60px;border-top:1px solid 
 .st[aria-pressed=true]::after{content:"✓";background:#fff;border-color:#fff}
 .sbhint{background:var(--pan);border-radius:14px;padding:12px 14px;margin:0}
 @media(max-width:600px){.stiles{grid-template-columns:repeat(2,minmax(0,1fr))}.st.wide{grid-column:1/-1}.st{min-height:88px}}
+
+.sugg.chips{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:max-content;overflow-x:auto;gap:6px;padding:2px 2px 6px;scrollbar-width:none;-webkit-overflow-scrolling:touch;margin-inline:-2px}
+.sugg.chips::-webkit-scrollbar{display:none}
+.sugg.chips button{white-space:nowrap;hyphens:none;overflow-wrap:normal}
+
+.klbox summary small{margin:0 0 1px}
+.klbox summary b{font-size:17px}
+.klbox[open]{background:var(--pan)}
+.klbox:not([open]) summary{padding:10px 16px}
+.sugg.chips{grid-template-columns:none!important}
+.sugg.chips button{width:auto}
+@media(max-width:600px){.klgrid button{font-size:13.5px;padding:0 2px;text-overflow:clip}}

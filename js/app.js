@@ -82,7 +82,7 @@ window.addEventListener('hashchange',route);
 
 /* ---------- Start ---------- */
 const MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-let files=[];const picked=new Set();let klasse='';
+const APPV=13;let files=[];const picked=new Set();let klasse='';try{klasse=localStorage.getItem('lernfix.klasse')||''}catch(e){}
 const KL=[...Array(13)].map((_,i)=>({k:String(i+1),t:String(i+1),lv:i<4?'grund':i<10?'sek1':'abi'})).concat([{k:'fhr',t:'FHR',lv:'fhr'},{k:'tech',t:'Techniker',lv:'tech'},{k:'meister',t:'Meister',lv:'meister'}]);
 const klLevel=()=>{const k=KL.find(x=>x.k===klasse);return k?k.lv:''};
 const klName=()=>{const k=KL.find(x=>x.k===klasse);return !k?'':/^\d+$/.test(k.k)?'Klasse '+k.k:LV[k.lv].name};
@@ -90,7 +90,7 @@ const genHtml=()=>SUGG.map((s,i)=>`<button type="button" data-k="g:${i}" aria-pr
 const SG=[['Mathe & Naturwissenschaften',/mathe|physik|chemie|bio|sach/],['Sprachen',/deutsch|englisch/],['Gesellschaft',/gesch/],['Technik',/^tech-|m-technik/],['Recht',/recht/],['Wirtschaft',/^fhr-|m-bwl|m-teil3/],['Ausbildung & Führung',/aevo|fuehrung/]];
 const SI={mathe:['π','#e5484d','#b4232f'],physik:['⚛','#3e7bfa','#2353c4'],chemie:['⚗','#e0a514','#b07c00'],bio:['❦','#2fb36d','#1b8650'],sach:['☀','#20a5a8','#127a7d'],deutsch:['Aa','#8b5cf6','#6233c9'],englisch:['En','#1d9bf0','#1170b6'],gesch:['⌛','#d9622b','#a8431a'],recht:['§','#64748b','#3f4b5c'],statik:['△','#f97316','#c2520a'],festigkeit:['⇕','#ef4444','#b91c1c'],dynamik:['↻','#ec4899','#b8246f'],werkstoff:['⬡','#a16207','#784805'],fertigung:['⚙','#0ea5e9','#0874a6'],me:['⛭','#14b8a6','#0d8577'],elektro:['ϟ','#eab308','#a37b02'],qm:['✓','#22c55e','#15803d'],zeichnen:['✎','#6366f1','#4338ca'],technik:['⚙','#f97316','#c2520a'],aevo:['☺','#10b981','#047857'],fuehrung:['★','#f43f5e','#be123c'],personal:['☺','#ec4899','#b8246f'],beschaffung:['▤','#0ea5e9','#0874a6'],kosten:['€','#f59e0b','#b45309'],rewe:['∑','#6366f1','#4338ca'],absatz:['➚','#e11d48','#9f1239'],vwl:['◍','#14b8a6','#0d8577'],grundlagen:['B','#8b5cf6','#6233c9'],rechtsformen:['§','#475569','#1e293b'],bwl:['€','#f59e0b','#b45309'],teil3:['€','#d97706','#92400e']};
 const sIcon=id=>{const k=Object.keys(SI).find(k=>id.split('-').slice(1).join('-')===k)||Object.keys(SI).find(k=>id.includes(k));return SI[k]||['•','#6366f1','#4338ca']};
-function subjHtml(){const lv=klLevel();if(!lv)return '<p class="note sbhint">Wähle oben deine Klasse oder deinen Abschluss, dann erscheinen hier deine Fächer zum Ankreuzen.</p>';
+function subjHtml(){const lv=klLevel();if(!lv)return '<p class="note sbhint">Tippe oben auf „Klasse oder Abschluss“ und wähle, dann erscheinen hier deine Fächer zum Ankreuzen.</p>';
  const subs=subjectsOf(LV[lv]);const used=new Set();
  return SG.map(([g,re])=>{const list=subs.filter(sb=>!used.has(sb.id)&&re.test(sb.id));list.forEach(sb=>used.add(sb.id));return [g,list]}).concat([['Mehr',subs.filter(sb=>!used.has(sb.id))]]).filter(x=>x[1].length)
   .map(([g,list])=>`<h3 class="sbg">${esc(g)}</h3><div class="stiles">${list.map((sb,i)=>{const [ic,c1,c2]=sIcon(sb.id);return `<button type="button" class="st${list.length%2&&i===0?' wide':''}" data-k="s:${sb.id}" aria-pressed="${picked.has('s:'+sb.id)}" style="--c1:${c1};--c2:${c2}"><span class="ic">${ic}</span><b>${esc(sb.name.replace(/^Technische Mechanik: /,'TM '))}</b></button>`}).join('')}</div>`).join('')}
@@ -111,7 +111,8 @@ function vHome(){
    <div class="tbox"><textarea id="kt" aria-label="Klausurthemen" placeholder="Tippe oder sprich ein, was drankommt, z. B. Biegung und Torsion von Wellen"></textarea>
     <button class="mic" id="mic" type="button" aria-label="Einsprechen" hidden>${MIC}</button></div>
    <div><span class="l">Vorschläge zum Ankreuzen, auch mehrere</span><div class="sugg chips" id="sugg">${genHtml()}</div></div>
-   <div><span class="l">Klasse oder Abschluss</span><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div></div>
+   <details class="klbox" id="klbox"${klasse?'':' open'}><summary><span><small>Klasse oder Abschluss</small><b id="klsum">${klasse?esc(klName()):'Bitte wählen'}</b></span><i aria-hidden="true"></i></summary>
+    <div class="klin"><div class="klgrid" id="klg" role="group" aria-label="Klasse oder Abschluss">${KL.map(x=>`<button type="button" data-kl="${x.k}" aria-pressed="${klasse===x.k}" style="--c:${LV[x.lv].color}">${x.t}</button>`).join('')}</div></div></details>
    <div id="subjw">${subjHtml()}</div>
    <div class="row">
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
@@ -134,16 +135,16 @@ function vHome(){
  ${foot()}`;
  bindAsk();
 }
-const foot=()=>`<footer>${rt.account?`<button class="chip" type="button" onclick="localStorage.removeItem('lernfix.session');location.reload()">Abmelden (${esc(rt.account.u)})</button><br><br>`:''}Lernfix · Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den üblichen Themen der Lehr- und Rahmenpläne der Länder orientiert. Hochgeladene Unterlagen werden nur für den einen Plan gelesen und nicht gespeichert.</footer>`;
+const foot=()=>`<footer>${rt.account?`<button class="chip" type="button" onclick="localStorage.removeItem('lernfix.session');location.reload()">Abmelden (${esc(rt.account.u)})</button><br><br>`:''}Lernfix Version ${APPV} · Alle Lerninhalte sind eigenständig für Lernfix geschrieben und an den üblichen Themen der Lehr- und Rahmenpläne der Länder orientiert. Hochgeladene Unterlagen werden nur für den einen Plan gelesen und nicht gespeichert.</footer>`;
 
 function bindAsk(){
  const kt=$('#kt'),note=$('#asknote');
  try{const d=sessionStorage.getItem('lernfix.draft');if(d)kt.value=d}catch(e){}
  kt.addEventListener('input',()=>{try{sessionStorage.setItem('lernfix.draft',kt.value)}catch(e){}});
- const tog=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k));const ks=$('#klsum');if(ks)ks.innerHTML=klSum()};
+ const tog=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k;picked.has(k)?picked.delete(k):picked.add(k);b.setAttribute('aria-pressed',picked.has(k))};
  $('#sugg').addEventListener('click',tog);$('#subjw').addEventListener('click',tog);
- $('#klg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;klasse=klasse===b.dataset.kl?'':b.dataset.kl;for(const x of $('#klg').children)x.setAttribute('aria-pressed',x.dataset.kl===klasse);
-  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml()});
+ $('#klg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;klasse=klasse===b.dataset.kl?'':b.dataset.kl;try{localStorage.setItem('lernfix.klasse',klasse)}catch(e){}for(const x of $('#klg').children)x.setAttribute('aria-pressed',x.dataset.kl===klasse);
+  for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml();$('#klsum').textContent=klasse?klName():'Bitte wählen';if(klasse)$('#klbox').open=false});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
  $('#uplab').hidden=!rt.sample;
@@ -498,7 +499,7 @@ async function enter(){$('#gate').hidden=true;$('#top').hidden=false;
  $('#adminlink').hidden=!rt.owner;$('#logout').hidden=!rt.account;
  $('#logout').onclick=()=>{setSession(null);location.reload()}}
 async function boot(){bindSearch();
- if(!rt.claude){rt.standalone=true;if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{r.update();document.addEventListener('visibilitychange',()=>{if(!document.hidden)r.update()})}).catch(()=>{});if(navigator.serviceWorker.controller){let rl=0;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!rl){rl=1;location.reload()}})}
+ if(!rt.claude){rt.standalone=true;fetch('version.txt?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(async t=>{const v=parseInt(t);if(v>APPV&&sessionStorage.getItem('lernfix.upd')!==String(v)){sessionStorage.setItem('lernfix.upd',String(v));try{for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister();for(const k of await caches.keys())await caches.delete(k)}catch(e){}location.reload()}}).catch(()=>{});if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{r.update();document.addEventListener('visibilitychange',()=>{if(!document.hidden)r.update()})}).catch(()=>{});if(navigator.serviceWorker.controller){let rl=0;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!rl){rl=1;location.reload()}})}
   const list=((window.LF_ACCESS||{}).accounts||[]);if(!list.length)return enter();
   let inv=null;if(location.hash.startsWith('#einladung-')){inv=await readInvite(location.hash.slice(11));history.replaceState(null,'',location.pathname+location.search+'#start');
    if(inv){const all=getInv();const {u:iu,...d}=inv;all[iu]=d;try{localStorage.setItem(IKEY,JSON.stringify(all))}catch(e){}}}
