@@ -246,3 +246,15 @@ footer{color:var(--mut);font-size:14px;padding:28px 0 60px;border-top:1px solid 
 .sugg.chips button{width:auto}
 @media(max-width:600px){.klgrid button{font-size:13.5px;padding:0 2px;text-overflow:clip}}
 .klgrid button{white-space:normal;line-height:1.1;text-overflow:clip}
+.own{border:1.5px dashed var(--line);border-radius:18px;padding:12px 14px;background:var(--pan)}
+.ownh{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.ownh b{display:block;font:700 15.5px Outfit,sans-serif}.ownh small{display:block;color:var(--mut);font-size:13px;margin-top:2px;max-width:46ch}
+.upl2{position:relative;overflow:hidden;cursor:pointer}.upl2 input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.ownres{margin-top:10px;display:grid;gap:8px}.ownres p{margin:0}.ownres input{width:100%}
+.ownpre{white-space:pre-wrap;font:13px/1.45 Figtree,sans-serif;background:var(--bg);border-radius:12px;padding:10px;max-height:280px;overflow:auto;margin:6px 0 0}
+.why{margin-top:8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--c,#6366f1) 9%,var(--bg));font-size:14.5px;line-height:1.45}
+.easy{margin-top:12px;padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--c,#6366f1) 8%,var(--bg))}
+.easy h3{margin:0 0 6px;font:800 16px Outfit,sans-serif}.easy p{margin:6px 0}.easy ol{margin:4px 0 6px;padding-left:20px}.easy li{margin:4px 0}
+.easy details summary{cursor:pointer;color:var(--mut);font-size:13px}
+.qq .res .btn{margin-top:8px}
+.ownres p{font-size:14.5px}

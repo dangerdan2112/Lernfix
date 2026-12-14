@@ -82,7 +82,7 @@ window.addEventListener('hashchange',route);
 
 /* ---------- Start ---------- */
 const MIC='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
-const APPV=15;let files=[];const picked=new Set();let klasse='';try{klasse=localStorage.getItem('lernfix.klasse')||''}catch(e){}
+const APPV=16;let files=[];const picked=new Set();let klasse='';try{klasse=localStorage.getItem('lernfix.klasse')||''}catch(e){}
 const KL=[...Array(13)].map((_,i)=>({k:String(i+1),t:String(i+1),lv:i<4?'grund':i<10?'sek1':'abi'})).concat([{k:'fhr',t:'FHR',lv:'fhr'},{k:'tech',t:'Techniker',lv:'tech'},{k:'tet',t:'Techniker Elektro',lv:'tet'},{k:'meister',t:'Meister',lv:'meister'}]);
 const klLevel=()=>{const k=KL.find(x=>x.k===klasse);return k?k.lv:''};
 const klName=()=>{const k=KL.find(x=>x.k===klasse);return !k?'':/^\d+$/.test(k.k)?'Klasse '+k.k:LV[k.lv].name};
@@ -117,10 +117,10 @@ function vHome(){
    <div class="row">
     <div><label class="l" for="kd">Klausur am</label><input id="kd" type="date" min="${addD(today(),1)}" value="${addD(today(),14)}"></div>
    </div>
-   <div class="files" id="files"></div>
+   <div class="own" id="own"><div class="ownh"><span><b>Eigene Unterlagen</b><small>PDF, Word oder Text. Namen, Firmen und Kontaktdaten werden auf deinem Gerät durch erfundene ersetzt, das Original wird nicht gespeichert.</small></span>
+    <label class="btn sm alt upl2"><input id="up" type="file" multiple accept=".pdf,.docx,.odt,.txt,.md,text/plain,application/pdf">Dateien wählen</label></div><div id="ownout"></div></div>
    <div class="acts">
     <button class="btn" id="go" type="submit">OK, Plan erstellen</button>
-    <label class="upl" id="uplab"><input id="up" type="file" multiple accept=".pdf,.txt,.md,image/png,image/jpeg,image/webp">Unterlagen kurz dazugeben</label>
    </div>
    <p class="note" id="asknote"></p>
    <div id="askout"></div>
@@ -147,13 +147,27 @@ function bindAsk(){
   for(const k of [...picked])if(k.startsWith('s:')&&!(klLevel()&&subjectsOf(LV[klLevel()]).some(sb=>'s:'+sb.id===k)))picked.delete(k);$('#subjw').innerHTML=subjHtml();$('#klsum').textContent=klasse?klName():'Bitte wählen';if(klasse)$('#klbox').open=false});
  setupMic($('#mic'),kt);
  note.textContent=rt.sample?'Lernfix erstellt mit KI passende Themen, Übungen und zwei Probeklausuren. Das dauert etwa eine Minute.':'Plan, Übungen und Probeklausuren kommen aus dem Lernfix-Stoff.'+(rt.claude?' Die KI ist gerade nicht verfügbar.':'');
- $('#uplab').hidden=!rt.sample;
- $('#up').addEventListener('change',async e=>{for(const f of e.target.files){if(f.size>15e6){toast(f.name+' ist zu groß (max. 15 MB)');continue}files.push(f)}e.target.value='';drawFiles()});
- drawFiles();
+ $('#up').addEventListener('change',async e=>{const fs=[...e.target.files];e.target.value='';await readOwn(fs)});drawOwn();
  $('#askf').addEventListener('submit',e=>{e.preventDefault();createExam()});
 }
-function drawFiles(){const el=$('#files');if(!el)return;el.innerHTML=files.length?files.map((f,i)=>`<span class="f"><span>${esc(f.name)}</span><button type="button" data-i="${i}" aria-label="Entfernen">×</button></span>`).join('')+'<span class="note">Nur für diesen Plan, wird nicht gespeichert.</span>':'';
- el.onclick=e=>{const b=e.target.closest('button[data-i]');if(b){files.splice(+b.dataset.i,1);drawFiles()}}}
+/* ---------- eigene Unterlagen: lesen, anonymisieren, nichts speichern ---------- */
+let ownRaw=null,own=null;
+async function readOwn(fs){const out=$('#ownout');if(!fs.length)return;out.innerHTML=spinner('Lese deine Unterlagen …');let raw=ownRaw?ownRaw.text:'',names=ownRaw?ownRaw.names:[],scans=ownRaw?ownRaw.scans:[];
+ for(const f of fs){if(f.size>25e6){toast(f.name+' ist zu groß (max. 25 MB)');continue}
+  try{const r=await LFA.read(f);if(r.scan&&r.text.replace(/\s/g,'').length<200){scans.push(f.name);continue}raw+='\n\n'+r.text;names.push(f.name)}catch(err){console.warn(err);toast(f.name+' konnte nicht gelesen werden')}}
+ fs.length=0;ownRaw={text:raw,names,scans};anonOwn()}
+function anonOwn(){if(!ownRaw)return;const ex=$('#ownx')?$('#ownx').value:'';const r=LFA.anonymize(ownRaw.text,ex);own={text:r.text,count:r.count,total:r.total,names:ownRaw.names.length,scans:ownRaw.scans,tasks:LFA.tasks(r.text)};drawOwn()}
+function drawOwn(){const out=$('#ownout');if(!out)return;if(!own){out.innerHTML='';return}const c=own.count;
+ const bits=[c.person&&c.person+' Namen',c.firma&&c.firma+' Firmen',c.kontakt&&c.kontakt+' Kontaktdaten',c.ort&&c.ort+' Adressen',c.extra&&c.extra+' eigene Wörter'].filter(Boolean);
+ out.innerHTML=`<div class="ownres"><p><b>${own.names} ${own.names===1?'Datei':'Dateien'} gelesen.</b> ${bits.length?'Ersetzt: '+bits.join(', ')+'.':'Keine Namen oder Firmen gefunden.'} ${own.tasks.length} Aufgaben erkannt.</p>
+ ${own.scans.length?`<p class="note">Nicht lesbar (Foto oder Scan ohne Text): ${own.scans.map(esc).join(', ')}</p>`:''}
+ <label class="l" for="ownx">Zusätzlich ersetzen (z. B. Namen, die durchgerutscht sind, mit Komma getrennt)</label><input id="ownx" placeholder="z. B. Krause, Hallenbad Nord" value="${esc($('#ownx')?$('#ownx').value:'')}">
+ <details><summary class="note">Vorschau ansehen, wie es jetzt aussieht</summary><pre class="ownpre">${esc(own.text.trim().slice(0,4000))}${own.text.length>4000?'\n…':''}</pre></details>
+ <p class="note">${rt.sample?'Beim Erstellen erfindet die KI daraus neue, ähnliche Aufgaben mit Lösung. Sie bekommt nur die anonymisierte Fassung.':'Beim Erstellen werden daraus neue Aufgaben mit anderen Zahlen. Die Musterlösung rechnest du selbst nach dem Weg aus deinen Unterlagen.'}</p>
+ <button class="btn sm alt" type="button" id="ownclr">Unterlagen verwerfen</button></div>`;
+ let tm;$('#ownx').oninput=()=>{clearTimeout(tm);tm=setTimeout(()=>{const pos=$('#ownx').selectionStart;anonOwn();const x=$('#ownx');x.focus();x.setSelectionRange(pos,pos)},500)};
+ $('#ownclr').onclick=()=>{ownRaw=null;own=null;drawOwn()}}
+function ownTasks(){if(!own)return [];return own.tasks.slice(0,16).map((t,i)=>({thema:'Aus deinen Unterlagen (neue Zahlen)',q:LFA.vary(t),a:'Diese Aufgabe ist eine Abwandlung aus deinen Unterlagen mit neuen Zahlen und erfundenen Namen. Eine fertige Musterlösung gibt es dafür nicht. Rechne sie mit demselben Lösungsweg wie im Original. Passende Erklärungen findest du bei den Themen im Lernplan.'}))}
 
 /* ---------- Sprache ---------- */
 function setupMic(btn,target){if(!btn)return;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -190,10 +204,10 @@ async function createExam(){
  const kt=$('#kt'),date=$('#kd').value,out=$('#askout'),go=$('#go');
  const subs=[...picked].filter(k=>k.startsWith('s:')).map(k=>SUBJ[k.slice(2)]).filter(Boolean);
  const text=[klName(),kt.value.trim(),...[...picked].filter(k=>k.startsWith('g:')).map(k=>SUGG[+k.slice(2)]),...subs.map(sb=>sb.name)].filter(Boolean).join('. ');
- if(!kt.value.trim()&&!picked.size){toast('Kreuze etwas an oder tippe ein, was drankommt.');return}
+ if(!kt.value.trim()&&!picked.size&&!own){toast('Kreuze etwas an oder tippe ein, was drankommt.');return}
  if(!date||diff(today(),date)<1){toast('Wähle ein Datum ab morgen.');$('#kd').focus();return}
- const level=klLevel()||guessLevel(text)||'';
- let found=kt.value.trim()||picked.size&&![...picked].some(k=>k.startsWith('s:'))?match(text,level):[];if(!found.length&&level&&kt.value.trim())found=match(text,'');
+ const level=klLevel()||guessLevel(text+(own?' '+own.text.slice(0,3000):''))||'';
+ let found=kt.value.trim()||own||picked.size&&![...picked].some(k=>k.startsWith('s:'))?match(text+(own&&!subs.length?' '+own.text.slice(0,4000):''),level):[];if(!found.length&&level&&kt.value.trim())found=match(text,'');
  const seen=new Set(found.map(t=>t.id));for(const sb of subs)for(const t of sb.topics)if(!seen.has(t.id)){seen.add(t.id);found.push(TOP[t.id])}found=found.slice(0,12);
  const lvl=level||(found[0]&&found[0].level)||'sek1';
  const parts=[...subs.map(sb=>sb.name.replace(/^Technische Mechanik: /,'TM ')),...[...picked].filter(k=>k.startsWith('g:')).map(k=>SUGG[+k.slice(2)].replace(/^[^:]*:\s*/,'')),kt.value.trim()].filter(Boolean);
@@ -201,11 +215,12 @@ async function createExam(){
  const e={id:uid(),title:nice,text,date,level:lvl,klasse,created:today(),topics:[],ueb:[],kl:[],plan:[],res:{},ai:false};
  go.disabled=true;
  if(rt.sample){out.innerHTML=spinner('Lernfix plant deine Klausur …');const say=m=>{out.innerHTML=spinner(m)};
-  try{const mat=files.length?await readFiles(say):{text:'',images:[]};say('Lernfix schreibt Themen, Übungen und Probeklausuren …');
+  try{const mat={text:own?own.text.slice(0,40000):'',images:[]};say('Lernfix schreibt Themen, Übungen und Probeklausuren …');
    const r=await aiExam(e,found,mat);if(r){Object.assign(e,r);e.ai=true}}
   catch(err){console.warn(err);toast(err&&err.code==='rate_limited'?'Die KI ist gerade ausgelastet. Plan kommt aus dem Lernfix-Stoff.':'KI nicht erreichbar. Plan kommt aus dem Lernfix-Stoff.')}}
- files=[];
  if(!e.ai)offlineExam(e,found);
+ if(own&&!e.ai){const ot=ownTasks();e.ueb=[...ot.slice(0,8),...e.ueb].slice(0,22);e.kl.forEach((k,i)=>{const extra=ot.slice(8+i*2,10+i*2).length?ot.slice(8+i*2,10+i*2):ot.slice(i,i+1);if(extra.length){k.tasks=[...k.tasks.slice(0,Math.max(3,k.tasks.length-extra.length)),...extra.map(x=>({q:x.q,a:x.a,pt:0}))];const pt=Math.floor(100/k.tasks.length);k.tasks.forEach((x,j)=>x.pt=j===k.tasks.length-1?100-pt*(k.tasks.length-1):pt)}})}
+ ownRaw=null;own=null;
  e.plan=buildPlan(e);
  st.exams[e.id]=e;save(e.id);learned();
  try{sessionStorage.removeItem('lernfix.draft')}catch(x){}
@@ -218,7 +233,7 @@ Stufe: ${L.name} (${L.sub})
 Was der Lernende über die Klausur sagt: """${e.text}"""
 Klausurdatum: ${e.date}, heute ist ${today()}, also noch ${n} Tage.
 Passende Themen aus der Lernfix-Bibliothek: ${found.slice(0,10).map(t=>t.t).join('; ')||'keine gefunden'}
-${mat.text?`Der Lernende hat für diesen einen Plan eigene Unterlagen beigefügt. Nutze sie nur, um Themen und Schwerpunkte zu erkennen und Aufgaben passend zu machen; schreibe keine Texte daraus ab:\n<<<\n${mat.text}\n>>>`:''}${mat.images.length?'\nDazu kommen Bilder der Unterlagen.':''}
+${mat.text?`Der Lernende hat eigene Unterlagen beigefügt (bereits anonymisiert, Namen und Firmen sind erfunden). Erkenne daraus Themen, Aufgabentypen und Niveau. Erfinde dann komplett neue, ähnliche Aufgaben mit anderen Zahlen, anderen erfundenen Personen und Firmen und eigener Lösung. Schreibe keine Aufgabe und keinen Text daraus ab:\n<<<\n${mat.text}\n>>>`:''}${mat.images.length?'\nDazu kommen Bilder der Unterlagen.':''}
 
 Antworte nur mit JSON in genau diesem Format:
 {"titel":"kurzer Titel der Klausur, z. B. Mechanik: Biegung und Torsion","themen":[{"name":"Thema","inhalt":"2 bis 3 Sätze: was man können muss","gewicht":2}],"uebungen":[{"thema":"Name aus themen","aufgabe":"Aufgabentext","loesung":"vollständiger Lösungsweg mit Ergebnis"}],"klausuren":[{"titel":"Probeklausur 1","minuten":90,"aufgaben":[{"text":"Aufgabentext","punkte":15,"loesung":"Lösungsweg und Ergebnis"}]}]}
@@ -234,7 +249,7 @@ Regeln: 4 bis 9 Themen in sinnvoller Lernreihenfolge, gewicht 1 bis 3 nach Wicht
  return {title:s(j.titel).slice(0,80)||e.text.slice(0,60),topics,ueb,kl}}
 
 function taskFrom(t){if(t.g&&LF.gen[t.g]){const r=LF.gen[t.g]();return {thema:t.t,q:r.q,a:r.a+'\n\nRechenweg:\n'+r.s,v:r.v}}
- const q=t.q.length?t.q[Math.floor(Math.random()*t.q.length)]:null;return q?{thema:t.t,q:q[0],a:q[1]}:{thema:t.t,q:'Erkläre in eigenen Worten: '+t.t,a:t.k.join('\n')}}
+ const q=t.q.length?t.q[Math.floor(Math.random()*t.q.length)]:null;return q?{thema:t.t,q:q[0]+(q[2]&&q[2].length?'\n'+shuffle([q[1],...q[2]]).map((x,i)=>'abcd'[i]+') '+x).join('\n'):''),a:q[1]+'\n\nErklärung: '+(q[3]||bestFact(t,q))}:{thema:t.t,q:'Erkläre in eigenen Worten: '+t.t,a:t.k.join('\n')}}
 function offlineExam(e,found){
  let ts=found.slice(0,12);if(!ts.length)ts=topicsOf(LV[e.level]).slice(0,5);
  if(!e.title)e.title=e.text.length>60?e.text.slice(0,57)+' …':e.text;
@@ -270,7 +285,7 @@ function vTopic(t){const l=LV[t.level],c=l.color;document.title='Lernfix · '+t.
  st.last=[t.id,...st.last.filter(x=>x!==t.id)].slice(0,12);save();
  view.innerHTML=`<div class="head" style="--c:${c}"><div><a class="crumb" href="#stufe-${l.id}">${esc(l.name)} · ${esc(SUBJ[t.subj].name)}</a><h1>${esc(t.t)}</h1><p>${esc(t.d)}</p></div></div>
  <div class="tgrid" style="--c:${c}">
-  <div class="card"><h2>Das Wichtigste</h2><ol class="facts">${t.k.map(k=>`<li>${esc(k)}</li>`).join('')}</ol></div>
+  <div class="card"><h2>Das Wichtigste</h2><ol class="facts">${t.k.map(k=>`<li>${esc(k)}</li>`).join('')}</ol><div class="acts" style="margin-top:12px"><button class="btn sm col" id="easy" type="button">Versteh ich nicht – einfacher erklären</button></div><div id="easyo"></div></div>
   <div class="card"><h2>Quiz</h2><div class="qz" id="qz"></div><div class="acts" style="margin-top:12px"><button class="btn sm alt" id="qnew" type="button">Neu mischen</button></div></div>
   ${t.g?`<div class="card trainer"><h2>Rechentrainer</h2><div class="task" id="tq"></div><form class="ans" id="tf"><input id="ta" inputmode="text" autocomplete="off" aria-label="Deine Lösung" placeholder="Deine Lösung"><button class="btn col" type="submit">Prüfen</button><button class="btn alt" id="ts" type="button">Lösung</button><button class="btn alt" id="tn" type="button">Neue Aufgabe</button></form><div id="to"></div><p class="note" id="tc"></p></div>`:''}
   <div class="card" id="tutor" ${rt.sample?'':'hidden'}><h2>KI-Tutor</h2><div class="acts"><button class="btn col" id="ex1" type="button">Erklär es mir</button><button class="btn alt" id="ex2" type="button">5 neue Aufgaben</button></div>
@@ -278,22 +293,33 @@ function vTopic(t){const l=LV[t.level],c=l.color;document.title='Lernfix · '+t.
    <div class="out ai" id="aio" hidden></div></div>
  </div>${foot()}`;
  drawQuiz(t);$('#qnew').onclick=()=>drawQuiz(t);
+ $('#easy').onclick=()=>{const o=$('#easyo');if(o.innerHTML){o.innerHTML='';return}o.innerHTML=simpleHtml(t);const b=$('#easyai');if(b)b.onclick=()=>{$('#tutor').scrollIntoView({behavior:'smooth'});$('#ex1').click()}};
  if(t.g)trainer(t);
  if(rt.sample)tutor(t);}
 function hit(t,ok){const p={...prog(t.id)};ok?p.r++:p.w++;p.seen=today();st.p[t.id]=p;save();learned()}
-function drawQuiz(t){const el=$('#qz');el.innerHTML=shuffle(t.q).map((q,i)=>{const o=q[2]&&q[2].length?shuffle([q[1],...q[2]]):null;
+function simpleHtml(t){const first=k=>{const m=k.replace(/\b(bzw|z|B|d|h|ca|ggf|inkl|u|a|Nr|Abs|evtl|usw|vgl|max|min|mind|Std|Mio|Mrd|Dr|Prof|St|ff)\./g,'$1\u0003').split(/(?<=[.!?])\s(?=[A-ZÄÖÜ0-9])/)[0];return m.replace(/\u0003/g,'.')};
+ return `<div class="easy"><h3>Einfach erklärt</h3>${t.x?`<p>${esc(t.x)}</p>`:`<p><b>Worum geht's?</b> ${esc(t.d)}</p>`}
+ <p><b>Schritt für Schritt:</b></p><ol>${t.k.map((k,i)=>`<li>${esc(first(k))}${first(k)!==k?`<details><summary>mehr dazu</summary>${esc(k)}</details>`:''}</li>`).join('')}</ol>
+ <p class="note">Tipp: Lies einen Punkt, schließ die Augen und sag ihn in eigenen Worten. Dann mach das Quiz. Bei jeder Frage gibt es danach eine Erklärung.</p>
+ ${rt.sample?'<button class="btn sm alt" id="easyai" type="button">Noch ausführlicher mit KI erklären</button>':''}</div>`}
+function why(t,q){return q[3]?`<div class="why"><b>Warum?</b> ${esc(q[3])}</div>`:`<div class="why"><b>Merke:</b> ${esc(bestFact(t,q))}</div>`}
+function bestFact(t,q){const w=new Set(norm(q[0]+' '+q[1]).split(' ').filter(x=>x.length>3));let best=t.k[0],sc=-1;for(const k of t.k){const s=norm(k).split(' ').filter(x=>w.has(x)).length;if(s>sc){sc=s;best=k}}return best}
+function drawQuiz(t){const el=$('#qz');const own=t.q.filter(q=>q[4]!=='auto'),auto=t.q.filter(q=>q[4]==='auto');const pick=[...shuffle(own).slice(0,6),...shuffle(auto)].slice(0,Math.max(8,Math.min(own.length,6)+2));
+ el.innerHTML=shuffle(pick).map(q=>{const o=q[2]&&q[2].length?shuffle([q[1],...q[2]]):null;
  return `<div class="qq" data-i="${t.q.indexOf(q)}"><p>${esc(q[0])}</p>${o?`<div class="opts">${o.map(x=>`<button type="button" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>`:`<button class="btn sm alt" data-show type="button">Lösung zeigen</button>`}<div class="res"></div></div>`}).join('')||'<p class="note">Für dieses Thema gibt es den Trainer.</p>';
  el.onclick=e=>{const b=e.target.closest('button');if(!b)return;const qq=b.closest('.qq');const q=t.q[+qq.dataset.i];
-  if(b.hasAttribute('data-show')){qq.querySelector('.res').innerHTML=`<div class="out">${esc(q[1])}</div>`;b.remove();return}
+  if(b.hasAttribute('data-easy')){b.outerHTML=simpleHtml(t).replace('id="easyai"','data-x');return}
+  if(b.hasAttribute('data-show')){qq.querySelector('.res').innerHTML=`<div class="out">${esc(q[1])}</div>${why(t,q)}`;b.remove();return}
   if(qq.dataset.done)return;qq.dataset.done=1;const ok=b.dataset.v===q[1];b.classList.add(ok?'right':'wrong');
-  if(!ok)qq.querySelectorAll('.opts button').forEach(x=>{if(x.dataset.v===q[1])x.classList.add('right')});hit(t,ok)}}
+  if(!ok)qq.querySelectorAll('.opts button').forEach(x=>{if(x.dataset.v===q[1])x.classList.add('right')});
+  qq.querySelector('.res').innerHTML=(ok?'':`<div class="out bad">Richtig wäre: ${esc(q[1])}</div>`)+why(t,q)+(ok?'':'<button class="btn sm alt" data-easy type="button">Versteh ich nicht – einfacher erklären</button>');hit(t,ok)}}
 function trainer(t){let cur=null,tried=false;const sc={r:0,w:0};
  const next=()=>{cur=LF.gen[t.g]();tried=false;$('#tq').textContent=cur.q;$('#ta').value='';$('#to').innerHTML='';};
  const count=()=>{$('#tc').textContent=sc.r+sc.w?`Diese Runde: ${sc.r} richtig, ${sc.w} falsch`:'Unbegrenzt neue Aufgaben, jede mit Rechenweg.'};
  $('#tf').onsubmit=e=>{e.preventDefault();const v=$('#ta').value.trim();if(!v)return;const ok=LF.check(v,cur.v);
   if(ok===null){$('#to').innerHTML=`<div class="out">${esc(cur.a)}\n\n${esc(cur.s)}</div>`;return}
   if(!tried){tried=true;ok?sc.r++:sc.w++;hit(t,ok);count()}
-  $('#to').innerHTML=ok?`<div class="out ok">Richtig! ${esc(cur.a)}\n\n${esc(cur.s)}</div>`:`<div class="out bad">Noch nicht. Versuch es nochmal oder schau dir die Lösung an.</div>`};
+  $('#to').innerHTML=ok?`<div class="out ok">Richtig! ${esc(cur.a)}\n\n${esc(cur.s)}</div>`:`<div class="out bad">Noch nicht. Versuch es nochmal oder tippe auf „Lösung“, dann siehst du den Rechenweg Schritt für Schritt.</div><div class="why"><b>Tipp:</b> ${esc(bestFact(t,[cur.q,'']))}</div>`};
  $('#ts').onclick=()=>{if(!tried){tried=true;sc.w++;hit(t,false);count()}$('#to').innerHTML=`<div class="out">${esc(cur.a)}\n\nRechenweg:\n${esc(cur.s)}</div>`};
  $('#tn').onclick=next;next();count()}
 let aiCtl=null;
